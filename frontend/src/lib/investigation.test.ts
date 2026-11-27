@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { chainLabel, evidenceDeltaText, fingerprintText, processingText, selectionText, supportLabel } from "./investigation";
+
+describe("chainLabel", () => {
+  it("stays blank when there is no edge", () => {
+    expect(chainLabel(null)).toBe("");
+  });
+
+  it("says an ordered edge is not established", () => {
+    expect(chainLabel({ basis: "inferred", established: false, missing: ["retry telemetry"] })).toBe(
+      "Inferred from order. Not established. Missing: retry telemetry",
+    );
+  });
+});
+
+describe("supportLabel", () => {
+  it("reads the stored label in words", () => {
+    expect(supportLabel("")).toBe("");
+    expect(supportLabel("strongly_supported")).toBe("strongly supported");
+  });
+});
+
+describe("evidence history text", () => {
+  it("stays blank when nothing changed", () => {
+    expect(evidenceDeltaText(null)).toBe("");
+    expect(
+      evidenceDeltaText({
+        new_ids: [],
+        missing_ids: [],
+        leading_category_changed: false,
+        previous_support_label: "strongly_supported",
+        current_support_label: "strongly_supported",
+      }),
+    ).toBe("");
+    expect(selectionText(null)).toBe("");
+    expect(fingerprintText(null)).toBe("");
+  });
+
+  it("names a changed leading category", () => {
+    expect(
+      evidenceDeltaText({
+        leading_category_changed: true,
+        previous_category: "redis_connection_failure",
+        current_category: "disk_exhaustion",
+        new_ids: ["ev-2"],
+        missing_ids: [],
+      }),
+    ).toBe("Leading category changed from redis connection failure to disk exhaustion. 1 new evidence id(s), 0 missing.");
+  });
+
+  it("reads selection counts when they were stored", () => {
+    expect(
+      selectionText({ examined: 20, stored: 4, omitted: 16, duplicate_copies_omitted: 12, reasons: ["ends", "first_of_kind"] }),
+    ).toContain("Examined 20");
+    expect(fingerprintText({ value: "abcdef1234567890", rules_version: "evidence-6" })).toBe(
+      "Rules evidence-6. Fingerprint abcdef123456.",
+    );
+  });
+
+  it("says when an older report cannot be compared", () => {
+    expect(evidenceDeltaText({ available: false, reason: "The previous report has no fingerprint, so the runs cannot be compared." })).toBe(
+      "The previous report has no fingerprint, so the runs cannot be compared.",
+    );
+    expect(processingText(null)).toBe("");
+    expect(processingText({ lines_not_examined: 0, processing_status: "complete" })).toBe("");
+    expect(processingText({ source_lines: 100001, lines_examined: 100000, lines_not_examined: 1 })).toContain("1 lines were not examined");
+  });
+});

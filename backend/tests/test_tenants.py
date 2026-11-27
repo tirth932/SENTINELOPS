@@ -1,0 +1,150 @@
+"""Two registered organizations cannot read each other's incident, file, follow-up, or report."""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, select
+
+from app.db import SessionLocal
+from app.main import app
+from app.models import (
+    AgentRun,
+    AgentTask,
+    Attachment,
+    EvidenceRecord,
+    ExtractionJob,
+    Incident,
+    IncidentEvent,
+    Membership,
+    Organization,
+    Runbook,
+    Service,
+    ServiceDependency,
+    Session,
+    User,
+)
+
+pytestmark = pytest.mark.asyncio
+
+
+def _headers(payload: dict, cookies) -> dict[str, str]:
+    session = cookies.get("so_session", "")
+    csrf = cookies.get("so_csrf", "") or payload["csrf_token"]
+    return {"cookie": f"so_session={session}; so_csrf={csrf}", "x-csrf-token": payload["csrf_token"]}
+
+
+async def _wipe(user_id: str) -> None:
+    async with SessionLocal() as session:
+        user = await session.get(User, uuid.UUID(user_id))
+        if user is None:
+            return
+        membership = await session.scalar(select(Membership).where(Membership.user_id == user.id))
+        org_id = membership.org_id if membership else None
+        if org_id is not None:
+            incident_ids = list(await session.scalars(select(Incident.id).where(Incident.org_id == org_id)))
+            run_ids = list(await session.scalars(select(AgentRun.id).where(AgentRun.org_id == org_id)))
+            if run_ids:
+                await session.execute(delete(AgentTask).where(AgentTask.run_id.in_(run_ids)))
+            if incident_ids:
+                await session.execute(delete(EvidenceRecord).where(EvidenceRecord.incident_id.in_(incident_ids)))
+                attachment_ids = list(
+                    await session.scalars(select(Attachment.id).where(Attachment.incident_id.in_(incident_ids)))
+                )
+                if attachment_ids:
+                    await session.execute(delete(ExtractionJob).where(ExtractionJob.attachment_id.in_(attachment_ids)))
+                await session.execute(delete(Attachment).where(Attachment.incident_id.in_(incident_ids)))
+                await session.execute(delete(IncidentEvent).where(IncidentEvent.incident_id.in_(incident_ids)))
+            await session.execute(delete(AgentRun).where(AgentRun.org_id == org_id))
+            await session.execute(delete(Incident).where(Incident.org_id == org_id))
+            await session.execute(delete(ServiceDependency).where(ServiceDependency.org_id == org_id))
+            await session.execute(delete(Runbook).where(Runbook.org_id == org_id))
+            await session.execute(delete(Service).where(Service.org_id == org_id))
+            await session.execute(delete(Membership).where(Membership.org_id == org_id))
+            await session.execute(delete(Organization).where(Organization.id == org_id))
+        await session.execute(delete(Session).where(Session.user_id == user.id))
+        await session.execute(delete(User).where(User.id == user.id))
+        await session.commit()
+
+
+async def test_two_organizations_cannot_read_each_other():
+    stamp = uuid.uuid4().hex[:8]
+    body = {"title": "Tenant boundary", "description": "This incident belongs to one organization."}
+    users: list[str] = []
+    async with app.router.lifespan_context(app):
+        await _two_organizations(stamp, body, users)
+
+
+async def _two_organizations(stamp: str, body: dict, users: list[str]) -> None:
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        try:
+            first = await client.post(
+                "/api/v1/auth/register",
+                json={"email": f"tenant-a-{stamp}@example.com", "name": "Tenant A", "password": "Tenant-Boundary-2026"},
+            )
+            assert first.status_code == 201, first.text
+            headers_a = _headers(first.json(), client.cookies)
+            users.append(first.json()["user"]["id"])
+            client.cookies.clear()
+            second = await client.post(
+                "/api/v1/auth/register",
+                json={"email": f"tenant-b-{stamp}@example.com", "name": "Tenant B", "password": "Tenant-Boundary-2026"},
+            )
+            assert second.status_code == 201, second.text
+            headers_b = _headers(second.json(), client.cookies)
+            users.append(second.json()["user"]["id"])
+            client.cookies.clear()
+
+            created = await client.post("/api/v1/incidents", json=body, headers=headers_a)
+            assert created.status_code == 201, created.text
+            incident_id = created.json()["id"]
+            own = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_a)
+            assert own.status_code == 200
+            assert own.json()["incident"]["title"] == "Tenant boundary"
+
+            upload = await client.post(
+                f"/api/v1/incidents/{incident_id}/attachments",
+                files={"file": ("app.log", b"2026-04-02T10:00:00Z ERROR redis connection refused 6379\n", "text/plain")},
+                headers=headers_a,
+            )
+            assert upload.status_code == 201, upload.text
+            attachment_id = upload.json()["id"]
+
+            other_incident = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_b)
+            other_file = await client.get(
+                f"/api/v1/incidents/{incident_id}/attachments/{attachment_id}", headers=headers_b
+            )
+            other_follow = await client.post(
+                f"/api/v1/incidents/{incident_id}/follow-ups",
+                json={"answer": "This is the other organization."},
+                headers=headers_b,
+            )
+            other_report = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_b)
+            for response in (other_incident, other_file, other_follow, other_report):
+                assert response.status_code == 404, response.text
+                assert response.json()["error"]["code"] == "not_found"
+                assert "Tenant boundary" not in response.text
+
+            created_b = await client.post("/api/v1/incidents", json=body, headers=headers_b)
+            assert created_b.status_code == 201, created_b.text
+            hidden = await client.get(f"/api/v1/incidents/{created_b.json()['id']}", headers=headers_a)
+            assert hidden.status_code == 404
+
+            async with SessionLocal() as session:
+                orgs = []
+                for user_id in users:
+                    membership = await session.scalar(select(Membership).where(Membership.user_id == uuid.UUID(user_id)))
+                    assert membership is not None
+                    orgs.append(str(membership.org_id))
+            assert orgs[0] != orgs[1]
+            redis = getattr(app.state, "redis", None)
+            if redis is not None:
+                first_count = int(await redis.get(f"rl:incident:{orgs[0]}") or 0)
+                second_count = int(await redis.get(f"rl:incident:{orgs[1]}") or 0)
+                assert first_count == 2
+                assert second_count == 1
+        finally:
+            for user_id in users:
+                await _wipe(user_id)

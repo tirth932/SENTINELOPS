@@ -1,0 +1,114 @@
+[
+  {
+    "name": "db_and_packet_loss",
+    "check": "multiple_causes",
+    "title": "Database latency and packet loss together",
+    "description": "Checkout is slow and the network reports drops. Do not force one cause.",
+    "files": {
+      "app.log": "2026-04-01T10:00:00Z ERROR slow query duration: 2200 ms\n2026-04-01T10:00:02Z ERROR slow query duration: 3400 ms on orders\n2026-04-01T10:00:04Z ERROR packet loss on eth0 drops=120\n2026-04-01T10:00:06Z ERROR packets dropped interface=eth0 count=80\n"
+    }
+  },
+  {
+    "name": "retry_gap",
+    "check": "missing_stage",
+    "title": "Timeouts then pool pressure without retry telemetry",
+    "description": "The queue grew. Retry counts were not attached.",
+    "files": {
+      "pool.yaml": "service: checkout\ninstances: 5\npool_size: 30\nmax_connections: 100\n",
+      "app.log": "2026-04-01T10:00:00Z ERROR checkout upstream timed out calling payments\n2026-04-01T10:00:05Z ERROR checkout upstream timed out calling payments status=504\n2026-04-01T10:00:20Z ERROR queue_depth=2400 service=workers\n2026-04-01T10:00:40Z ERROR checkout remaining connection slots are reserved for superuser\n2026-04-01T10:00:42Z ERROR checkout FATAL: sorry, too many clients already\n"
+    }
+  },
+  {
+    "name": "healthy_cpu",
+    "check": "no_cpu",
+    "title": "CPU stays low while a dependency times out",
+    "description": "Resource charts look normal.",
+    "files": {
+      "app.log": "2026-04-01T10:00:00Z INFO cpu_percent=22 memory_mb=400\n2026-04-01T10:00:01Z INFO cpu_percent=30 memory_mb=410\n2026-04-01T10:00:02Z ERROR checkout upstream timed out calling payments\n2026-04-01T10:00:03Z ERROR checkout upstream timed out calling payments status=504\n"
+    }
+  },
+  {
+    "name": "one_region_recovers",
+    "check": "partial_recovery",
+    "title": "One host recovers and another stays healthy",
+    "description": "web-1 failed and later recovered. web-2 did not fail.",
+    "files": {
+      "app.log": "2026-04-01T20:00:00Z ERROR no route to host 10.1.0.5 host=web-1\n2026-04-01T20:00:02Z ERROR temporary failure in name resolution for api.internal host=web-1\n2026-04-01T20:00:03Z WARN checkout host=web-2 status=200 healthy\n2026-04-01T20:02:00Z WARN checkout host=web-1 recovered error_rate=0\n"
+    }
+  },
+  {
+    "name": "one_bad_instance",
+    "check": "instance_kept",
+    "title": "Aggregate CPU is quiet and one instance times out",
+    "description": "The fleet average does not show the failure.",
+    "files": {
+      "app.log": "2026-04-01T10:00:00Z INFO cpu_percent=12 service=checkout\n2026-04-01T10:00:01Z INFO cpu_percent=15 service=checkout\n2026-04-01T10:00:02Z ERROR service=checkout-3 upstream timed out calling payments\n2026-04-01T10:00:03Z ERROR service=checkout-3 upstream timed out calling payments status=504\n"
+    }
+  },
+  {
+    "name": "late_collection",
+    "check": "collection_delay",
+    "title": "The collector wrote the lines down later",
+    "description": "Ingest time is not the event time.",
+    "files": {
+      "app.log": "collected_at=2026-04-01T12:00:00Z 2026-04-01T10:00:00Z ERROR checkout upstream timed out calling payments\ncollected_at=2026-04-01T12:05:00Z 2026-04-01T10:05:00Z ERROR checkout upstream timed out calling payments status=504\n"
+    }
+  },
+  {
+    "name": "same_event_two_files",
+    "check": "cross_source_duplicate",
+    "title": "The application log and the aggregate log repeat one line",
+    "description": "Do not count the copy as a second observation.",
+    "files": {
+      "app.log": "2026-04-01T10:00:00Z ERROR redis connection refused 6379\n2026-04-01T10:00:02Z ERROR no route to host 10.1.1.1\n",
+      "aggregate.log": "2026-04-01T10:00:00Z ERROR redis connection refused 6379\n"
+    }
+  },
+  {
+    "name": "recovery_is_not_the_cause",
+    "check": "recovery_not_cause",
+    "title": "A recovery line follows the cache errors",
+    "description": "The service later reported that errors stopped.",
+    "files": {
+      "app.log": "2026-04-01T13:00:00Z ERROR redis connection refused 6379\n2026-04-01T13:00:02Z ERROR redis dial tcp 127.0.0.1:6379 connect connection refused\n2026-04-01T13:02:00Z WARN checkout recovered error_rate=0\n"
+    }
+  },
+  {
+    "name": "failure_in_the_middle",
+    "check": "middle_kept",
+    "title": "The ends of a long log are quiet",
+    "description": "The failure and the queue growth are in the middle.",
+    "sandwich": {"line": "2026-04-01T09:00:00Z INFO checkout healthy request_id=noise\n", "count": 1500},
+    "needles": ["database connection timeout", "queue_depth=4200"],
+    "files": {
+      "app.log": "2026-04-01T12:00:00Z ERROR checkout database connection timeout\n2026-04-01T12:10:00Z ERROR queue_depth=4200 service=workers\n"
+    }
+  },
+  {
+    "name": "deploy_beside_a_measured_dependency",
+    "check": "deploy_not_first",
+    "title": "A deploy and a dependency slowdown are close together",
+    "description": "The dependency has the measurements.",
+    "files": {
+      "app.log": "2026-04-01T10:00:00Z INFO deployment started revision abc123def456 service checkout\n2026-04-01T10:00:10Z ERROR checkout upstream timed out calling payments\n2026-04-01T10:00:12Z ERROR checkout upstream timed out calling payments status=504\n"
+    }
+  },
+  {
+    "name": "generic_errors_only",
+    "check": "insufficient",
+    "title": "The ticket is detailed and the log is not",
+    "description": "Checkout failed for every customer after the promotion. Find the root cause.",
+    "files": {
+      "app.log": "2026-04-01T19:20:00Z ERROR something went wrong\n2026-04-01T19:20:02Z ERROR request failed\n"
+    }
+  },
+  {
+    "name": "one_tenant",
+    "check": "tenant_scope",
+    "title": "One tenant fails and another stays healthy",
+    "description": "Do not call this an organization-wide outage.",
+    "files": {
+      "app.log": "2026-04-01T20:00:00Z ERROR no route to host 10.1.0.5 host=tenant-a\n2026-04-01T20:00:02Z ERROR temporary failure in name resolution for api.internal host=tenant-a\n2026-04-01T20:00:03Z WARN checkout host=tenant-b status=200 healthy\n"
+    }
+  }
+]

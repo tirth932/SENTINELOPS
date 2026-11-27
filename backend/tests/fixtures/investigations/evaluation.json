@@ -1,0 +1,188 @@
+[
+  {
+    "name": "latency_and_drops",
+    "check": "multiple_causes",
+    "title": "Query latency and packet drops arrived together",
+    "description": "Both signals are in the log. Do not collapse them into one cause.",
+    "files": {
+      "app.log": "2026-04-02T10:00:00Z ERROR slow query duration: 2600 ms\n2026-04-02T10:00:03Z ERROR slow query duration: 4100 ms on invoices\n2026-04-02T10:00:05Z ERROR packet loss on eth0 drops=90\n2026-04-02T10:00:07Z ERROR packets dropped interface=eth0 count=40\n"
+    }
+  },
+  {
+    "name": "timeouts_then_pool_without_retries",
+    "check": "missing_stage",
+    "title": "Timeouts then a full pool, with no retry counts",
+    "description": "The queue grew. Retry telemetry was not attached.",
+    "files": {
+      "pool.yaml": "service: billing\ninstances: 4\npool_size: 20\nmax_connections: 80\n",
+      "app.log": "2026-04-02T10:00:00Z ERROR billing upstream timed out calling tax\n2026-04-02T10:00:06Z ERROR billing upstream timed out calling tax status=504\n2026-04-02T10:00:22Z ERROR queue_depth=1800 service=workers\n2026-04-02T10:00:41Z ERROR billing remaining connection slots are reserved for superuser\n2026-04-02T10:00:43Z ERROR billing FATAL: sorry, too many clients already\n"
+    }
+  },
+  {
+    "name": "cpu_stays_low",
+    "check": "no_cpu",
+    "title": "CPU stays low while tax times out",
+    "description": "The host is not saturated.",
+    "files": {
+      "app.log": "2026-04-02T10:00:00Z INFO cpu_percent=18 memory_mb=380\n2026-04-02T10:00:01Z INFO cpu_percent=24 memory_mb=390\n2026-04-02T10:00:02Z ERROR billing upstream timed out calling tax\n2026-04-02T10:00:03Z ERROR billing upstream timed out calling tax status=504\n"
+    }
+  },
+  {
+    "name": "one_host_recovers",
+    "check": "partial_recovery",
+    "title": "web-9 recovers and web-4 stays healthy",
+    "description": "One host failed. The other did not.",
+    "files": {
+      "app.log": "2026-04-02T20:00:00Z ERROR no route to host 10.2.0.9 host=web-9\n2026-04-02T20:00:02Z ERROR temporary failure in name resolution for api.internal host=web-9\n2026-04-02T20:00:03Z WARN checkout host=web-4 status=200 healthy\n2026-04-02T20:02:00Z WARN checkout host=web-9 recovered error_rate=0\n"
+    }
+  },
+  {
+    "name": "collector_wrote_it_later",
+    "check": "collection_delay",
+    "title": "The collector stored the lines after the events",
+    "description": "Ingest time is not the event time.",
+    "files": {
+      "app.log": "collected_at=2026-04-02T14:00:00Z 2026-04-02T10:00:00Z ERROR billing upstream timed out calling tax\ncollected_at=2026-04-02T14:10:00Z 2026-04-02T10:08:00Z ERROR billing upstream timed out calling tax status=504\n"
+    }
+  },
+  {
+    "name": "copied_redis_line",
+    "check": "cross_source_duplicate",
+    "title": "Two files repeat one redis refusal",
+    "description": "The copy is not a second observation.",
+    "files": {
+      "app.log": "2026-04-02T10:00:00Z ERROR redis connection refused 6379\n2026-04-02T10:00:02Z ERROR no route to host 10.2.1.1\n",
+      "shipped.log": "2026-04-02T10:00:00Z ERROR redis connection refused 6379\n"
+    }
+  },
+  {
+    "name": "recovery_follows_cache_errors",
+    "check": "recovery_not_cause",
+    "title": "Cache errors and a later recovery line",
+    "description": "Errors stopped. Recovery is not the cause.",
+    "files": {
+      "app.log": "2026-04-02T13:00:00Z ERROR redis connection refused 6379\n2026-04-02T13:00:02Z ERROR redis dial tcp 127.0.0.1:6379 connect connection refused\n2026-04-02T13:04:00Z WARN billing recovered error_rate=0\n"
+    }
+  },
+  {
+    "name": "quiet_ends_busy_middle",
+    "check": "middle_kept",
+    "title": "The failure sits between repeated healthy lines",
+    "description": "The ends of the file are quiet.",
+    "sandwich": {"line": "2026-04-02T09:00:00Z INFO billing healthy request_id=noise\n", "count": 800},
+    "needles": ["database connection timeout", "queue_depth=3100"],
+    "files": {
+      "app.log": "2026-04-02T12:00:00Z ERROR billing database connection timeout\n2026-04-02T12:12:00Z ERROR queue_depth=3100 service=workers\n"
+    }
+  },
+  {
+    "name": "deploy_then_two_timeouts",
+    "check": "deploy_not_first",
+    "title": "A revision shipped and then two upstream timeouts",
+    "description": "The dependency has the measured failures.",
+    "files": {
+      "app.log": "2026-04-02T10:00:00Z INFO deployment started revision def456abc123 service billing\n2026-04-02T10:00:11Z ERROR billing upstream timed out calling tax\n2026-04-02T10:00:13Z ERROR billing upstream timed out calling tax status=504\n"
+    }
+  },
+  {
+    "name": "vague_errors",
+    "check": "insufficient",
+    "title": "The ticket is specific and the log is not",
+    "description": "Billing failed for every invoice after the sale. Find the root cause.",
+    "files": {
+      "app.log": "2026-04-02T19:20:00Z ERROR something went wrong\n2026-04-02T19:20:02Z ERROR request failed\n"
+    }
+  },
+  {
+    "name": "one_customer_only",
+    "check": "tenant_scope",
+    "title": "One tenant fails and the other stays healthy",
+    "description": "Do not call this fleet-wide.",
+    "files": {
+      "app.log": "2026-04-02T20:00:00Z ERROR no route to host 10.2.0.5 host=tenant-north\n2026-04-02T20:00:02Z ERROR temporary failure in name resolution for api.internal host=tenant-north\n2026-04-02T20:00:03Z WARN checkout host=tenant-south status=200 healthy\n"
+    }
+  },
+  {
+    "name": "api_key_failures",
+    "check": "no_confirmed",
+    "title": "API key failures from a new address",
+    "description": "Authentication failed. Do not call it a compromise.",
+    "files": {
+      "app.log": "2026-04-02T10:00:00Z ERROR invalid api key status=401 unusual new ip\n2026-04-02T10:00:02Z ERROR failed login api key unauthorized\n"
+    }
+  },
+  {
+    "name": "repeated_failed_logins",
+    "check": "no_confirmed",
+    "title": "Repeated failed logins around an API key",
+    "description": "The key was rejected. Access was not shown.",
+    "files": {
+      "app.log": "2026-04-02T11:00:00Z ERROR failed login status=401 api key unusual\n2026-04-02T11:00:03Z ERROR unauthorized api key status=401\n"
+    }
+  },
+  {
+    "name": "two_connection_counts",
+    "check": "measurement",
+    "title": "The app and the database disagree on connections",
+    "description": "Neither figure is selected as the correct one.",
+    "files": {
+      "app.log": "2026-04-02T10:00:00Z INFO pool_used=99 pool_max=100\n2026-04-02T10:00:01Z INFO active_connections=70\n2026-04-02T10:00:04Z ERROR slow query duration: 2200 ms\n"
+    }
+  },
+  {
+    "name": "same_request_two_clocks",
+    "check": "clock_skew",
+    "title": "One request id has two timestamps",
+    "description": "The clocks disagree. Do not rewrite them.",
+    "files": {
+      "app.log": "2026-04-02T10:00:00Z ERROR billing upstream timed out calling tax request_id=req-eval-9\n",
+      "edge.log": "2026-04-02T10:00:40Z ERROR billing upstream timed out calling tax status=504 request_id=req-eval-9\n"
+    }
+  },
+  {
+    "name": "pool_refuses_new_work",
+    "check": "pool_supported",
+    "title": "The database refuses new sessions",
+    "description": "The pool configuration and the refusals are both attached.",
+    "files": {
+      "pool.yaml": "service: billing\nenvironment: production\ninstances: 5\npool_size: 30\nmax_connections: 100\n",
+      "app.log": "2026-04-02T10:18:02Z ERROR billing remaining connection slots are reserved for superuser\n2026-04-02T10:18:04Z ERROR billing FATAL: sorry, too many clients already\n2026-04-02T10:17:40Z WARN billing query duration: 1900 ms\n"
+    }
+  },
+  {
+    "name": "connections_checked_back_in",
+    "check": "not_a_leak",
+    "title": "Connections are high and checked back in",
+    "description": "Check-ins match the check-outs.",
+    "files": {
+      "app.log": "2026-04-02T11:00:00Z connections_total=320 active=16 idle=16 checked_out=16 checked_in=16\n2026-04-02T11:00:05Z ERROR slow query duration: 2400 ms\n2026-04-02T11:00:08Z ERROR slow query duration: 3600 ms on invoices\n"
+    }
+  },
+  {
+    "name": "replica_falls_behind",
+    "check": "replication",
+    "title": "The replica lag is rising",
+    "description": "Reads can be stale.",
+    "files": {
+      "db.log": "2026-04-02T12:00:00Z replica_lag_seconds=50\n2026-04-02T12:01:00Z replica_lag_seconds=110\n2026-04-02T12:01:06Z ERROR slow query duration: 1400 ms\n"
+    }
+  },
+  {
+    "name": "queue_is_deep",
+    "check": "queue",
+    "title": "The worker queue is deep",
+    "description": "Work is waiting. The consumer cause is not shown.",
+    "files": {
+      "app.log": "2026-04-02T15:00:00Z ERROR queue_depth=1000 service=workers\n2026-04-02T15:05:00Z ERROR queue_depth=1600 service=workers\n"
+    }
+  },
+  {
+    "name": "a_later_line_contradicts",
+    "check": "later_line",
+    "title": "A later line says the cache recovered",
+    "description": "The recovery line is kept and is not the cause.",
+    "files": {
+      "app.log": "2026-04-02T16:00:00Z ERROR redis connection refused 6379\n2026-04-02T16:00:02Z ERROR redis dial tcp 127.0.0.1:6379 connect connection refused\n2026-04-02T16:08:00Z WARN billing recovered error_rate=0 after the refusals\n"
+    }
+  }
+]

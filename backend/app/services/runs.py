@@ -1,0 +1,514 @@
+"""Durable investigation runs. The API enqueues. The worker executes."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from langgraph.types import Command
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.agents.graph import build_graph
+from app.agents.state import initial_state
+from app.config import get_settings
+from app.logging import incident_id_var, log, run_id_var
+from app.models import (
+    AgentRun,
+    AgentTask,
+    AgentToolCall,
+    ApprovalRequest,
+    AuditLog,
+    EvidenceRecord,
+    Incident,
+    IncidentEvent,
+    MemoryItem,
+    RemediationPlan,
+    RootCauseHypothesis,
+    Service,
+    SimMutation,
+)
+from app.retrieval.embeddings import build_embedder
+from app.simulator.store import InMemoryTelemetryStore
+from app.tools.registry import ToolRegistry
+
+_graph = None
+_checkpointer_cm = None
+_store = InMemoryTelemetryStore()
+_emit_lock = asyncio.Lock()
+
+
+def telemetry_store() -> InMemoryTelemetryStore:
+    return _store
+
+
+async def open_checkpointer():
+    global _graph, _checkpointer_cm
+    if _graph is not None:
+        return _graph
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    settings = get_settings()
+    _checkpointer_cm = AsyncPostgresSaver.from_conn_string(settings.checkpointer_url)
+    saver = await _checkpointer_cm.__aenter__()
+    await saver.setup()
+    _graph = build_graph(saver)
+    return _graph
+
+
+async def close_checkpointer() -> None:
+    global _graph, _checkpointer_cm
+    if _checkpointer_cm is not None:
+        await _checkpointer_cm.__aexit__(None, None, None)
+    _graph = None
+    _checkpointer_cm = None
+
+
+def _paused(snapshot) -> bool:
+    if getattr(snapshot, "interrupts", None):
+        return True
+    for task in getattr(snapshot, "tasks", ()) or ():
+        if getattr(task, "interrupts", None):
+            return True
+    return False
+
+
+def _interrupt_payload(snapshot) -> dict:
+    interrupts = list(getattr(snapshot, "interrupts", None) or [])
+    if not interrupts:
+        for task in getattr(snapshot, "tasks", ()) or ():
+            interrupts.extend(getattr(task, "interrupts", None) or [])
+    if not interrupts:
+        return {}
+    value = getattr(interrupts[0], "value", None)
+    return value if isinstance(value, dict) else {"value": value}
+
+
+async def _next_seq(session: AsyncSession, incident_id: uuid.UUID) -> int:
+    current = await session.scalar(
+        select(func.max(IncidentEvent.seq)).where(IncidentEvent.incident_id == incident_id)
+    )
+    return int(current or 0) + 1
+
+
+async def append_event(
+    session: AsyncSession,
+    *,
+    org_id: uuid.UUID,
+    incident_id: uuid.UUID,
+    run_id: uuid.UUID | None,
+    kind: str,
+    message: str,
+    payload: dict | None = None,
+    redis=None,
+) -> None:
+    event = IncidentEvent(
+        seq=await _next_seq(session, incident_id),
+        org_id=org_id,
+        incident_id=incident_id,
+        run_id=run_id,
+        kind=kind,
+        message=message,
+        payload=payload or {},
+    )
+    session.add(event)
+    await session.commit()
+    if redis is not None:
+        body = json.dumps(
+            {
+                "id": str(event.id),
+                "seq": event.seq,
+                "kind": kind,
+                "message": message,
+                "payload": payload or {},
+                "run_id": str(run_id) if run_id else None,
+            }
+        )
+        try:
+            await redis.publish(f"incident:{incident_id}", body)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("redis_publish_failed", error=str(exc))
+
+
+def _parse_dt(value: str | None):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+async def _replace_children(session: AsyncSession, run: AgentRun, incident: Incident, values: dict) -> None:
+    await session.execute(delete(EvidenceRecord).where(EvidenceRecord.run_id == run.id))
+    await session.execute(delete(RootCauseHypothesis).where(RootCauseHypothesis.run_id == run.id))
+    await session.execute(delete(AgentToolCall).where(AgentToolCall.run_id == run.id))
+    await session.execute(delete(AgentTask).where(AgentTask.run_id == run.id))
+    for item in values.get("evidence") or []:
+        session.add(
+            EvidenceRecord(
+                org_id=incident.org_id,
+                incident_id=incident.id,
+                run_id=run.id,
+                evidence_key=item["id"],
+                source_type=item["source_type"],
+                source_ref=str(item.get("source_ref") or ""),
+                observed_at=_parse_dt(item.get("timestamp")),
+                content=item.get("content") or "",
+                service_key=item.get("service") or "",
+                verification_status=item.get("verification_status") or "observed",
+                simulated=bool(item.get("simulated", True)),
+                attributes=item.get("attributes") or {},
+            )
+        )
+    for item in values.get("hypotheses") or []:
+        session.add(
+            RootCauseHypothesis(
+                org_id=incident.org_id,
+                incident_id=incident.id,
+                run_id=run.id,
+                category=item.get("category") or "",
+                description=item.get("description") or "",
+                status=(values.get("verification") or {}).get("decision") or item.get("status") or "candidate",
+                supporting=item.get("supporting") or [],
+                contradicting=item.get("contradicting") or [],
+                missing=item.get("missing") or [],
+                explanation=item.get("explanation") or "",
+                confidence=item.get("confidence"),
+                rank=item.get("rank"),
+                details=item.get("details"),
+            )
+        )
+    for call in values.get("tool_calls") or []:
+        session.add(
+            AgentToolCall(
+                run_id=run.id,
+                tool_name=call.get("tool") or "",
+                arguments=call.get("arguments") or {},
+                result=call.get("result") or {},
+                status=call.get("status") or "",
+                dry_run=bool(call.get("dry_run")),
+                duration_ms=int(call.get("duration_ms") or 0),
+                error=call.get("error") or "",
+            )
+        )
+        session.add(
+            AuditLog(
+                org_id=incident.org_id,
+                actor_id=None,
+                action=f"tool.{call.get('tool')}",
+                target_type="incident",
+                target_id=str(incident.id),
+                payload={"status": call.get("status"), "dry_run": call.get("dry_run"), "run_id": str(run.id)},
+            )
+        )
+    for task in values.get("tasks") or []:
+        session.add(
+            AgentTask(
+                run_id=run.id,
+                agent=task.get("agent") or "",
+                status=task.get("status") or "",
+                summary=task.get("summary") or "",
+                payload=task.get("payload") or {},
+            )
+        )
+    plan = values.get("remediation_plan") or {}
+    await session.execute(delete(RemediationPlan).where(RemediationPlan.run_id == run.id))
+    if plan.get("tool") or plan.get("recommendations"):
+        session.add(
+            RemediationPlan(
+                org_id=incident.org_id,
+                incident_id=incident.id,
+                run_id=run.id,
+                summary=plan.get("summary") or "",
+                risk=plan.get("risk") or "",
+                impact=plan.get("impact") or "",
+                rollback=plan.get("rollback") or "",
+                payload=plan,
+            )
+        )
+    report = values.get("report") or {}
+    if report:
+        incident.summary = report.get("summary") or incident.summary
+    incident.status = values.get("status") or incident.status
+    if incident.status == "resolved":
+        incident.resolved_at = datetime.now(UTC)
+    run.usage = values.get("usage") or {}
+    run.report = report or {}
+    run.model_provider = (report.get("model_mode") if report else None) or run.model_provider
+    await _save_memory(session, incident, run, values.get("memory_plan") or [])
+    await _save_mutations(session, incident.id)
+
+
+async def _save_memory(session: AsyncSession, incident: Incident, run: AgentRun, drafts: list[dict]) -> None:
+    embedder = build_embedder(get_settings().embedding_backend)
+    for draft in drafts:
+        if draft.get("type") == "procedural":
+            continue
+        exists = await session.scalar(
+            select(MemoryItem.id).where(
+                MemoryItem.org_id == incident.org_id,
+                MemoryItem.content_hash == draft["content_hash"],
+                MemoryItem.deleted_at.is_(None),
+            )
+        )
+        if exists:
+            continue
+        session.add(
+            MemoryItem(
+                org_id=incident.org_id,
+                type=draft["type"],
+                status=draft["status"],
+                title=draft["title"],
+                content=draft["content"],
+                content_hash=draft["content_hash"],
+                source_incident_id=incident.id,
+                source_run_id=run.id,
+                created_by=draft.get("created_by") or "policy_gate",
+                provenance=draft.get("provenance") or {},
+                embedding=embedder.embed(draft["content"]),
+                simulated=True,
+                outcome=draft.get("outcome") or "",
+                expires_at=_parse_dt(draft.get("expires_at")),
+            )
+        )
+
+
+async def _save_mutations(session: AsyncSession, incident_id: uuid.UUID) -> None:
+    await session.execute(delete(SimMutation).where(SimMutation.incident_id == incident_id))
+    for item in _store.mutations.get(str(incident_id), []):
+        session.add(
+            SimMutation(
+                incident_id=incident_id,
+                idempotency_key="",
+                tool_name=item.get("tool") or "",
+                arguments=item.get("arguments") or {},
+                result=item.get("result") or {},
+                recovered=bool(item.get("recovered")),
+            )
+        )
+
+
+async def _load(session: AsyncSession, run_id: str) -> tuple[AgentRun, Incident, Service | None]:
+    run = await session.get(AgentRun, uuid.UUID(run_id))
+    if run is None:
+        raise RuntimeError(f"run {run_id} not found")
+    incident = await session.get(Incident, run.incident_id)
+    if incident is None:
+        raise RuntimeError("incident is incomplete")
+    service = await session.get(Service, incident.service_id) if incident.service_id else None
+    return run, incident, service
+
+
+async def _emit_factory(org_id, incident_id, run_id, redis):
+    async def emit(event: dict) -> None:
+        async with _emit_lock:
+            from app.db import SessionLocal
+
+            async with SessionLocal() as session:
+                await append_event(
+                    session,
+                    org_id=org_id,
+                    incident_id=incident_id,
+                    run_id=run_id,
+                    kind=event.get("kind") or "update",
+                    message=event.get("message") or "",
+                    payload={"agent": event.get("agent"), **(event.get("payload") or {})},
+                    redis=redis,
+                )
+
+    return emit
+
+
+def _failure_message(exc: Exception) -> str:
+    text = str(exc).lower()
+    if "model" in text and ("not exist" in text or "model_not_found" in text or "do not have access" in text):
+        return "Groq rejected the configured model. Change GROQ_MODEL to one this key can use, then investigate again."
+    return f"Investigation failed: {exc.__class__.__name__}"
+
+
+async def execute_run(run_id: str, redis=None) -> None:
+    from app.db import SessionLocal
+
+    graph = await open_checkpointer()
+    async with SessionLocal() as session:
+        run, incident, service = await _load(session, run_id)
+        run.status = "running"
+        run.started_at = datetime.now(UTC)
+        incident.status = "investigating"
+        await session.commit()
+        org_id, incident_id = incident.org_id, incident.id
+        mode = incident.mode or ("sandbox" if incident.scenario_key else "real")
+        scenario = incident.scenario_key or ""
+        detected = incident.detected_at.isoformat()
+        title, description, severity = incident.title, incident.description, incident.severity
+        service_name = service.key if service else ""
+        provider = run.model_provider
+        from app.models import EvidenceRecord, MemoryItem
+
+        memory_rows = (
+            await session.scalars(
+                select(MemoryItem)
+                .where(MemoryItem.org_id == incident.org_id, MemoryItem.deleted_at.is_(None))
+                .limit(20)
+            )
+        ).all()
+        memory_items = [
+            {"id": str(row.id), "title": row.title, "content": (row.content or "")[:500]}
+            for row in memory_rows
+        ]
+        stored = (
+            await session.scalars(select(EvidenceRecord).where(EvidenceRecord.incident_id == incident.id))
+        ).all()
+        prior_evidence = [
+            {
+                "id": row.evidence_key,
+                "source_type": row.source_type,
+                "source_ref": row.source_ref,
+                "content": row.content,
+                "service": row.service_key,
+                "verification_status": row.verification_status,
+                "simulated": row.simulated,
+                "timestamp": row.observed_at.isoformat() if row.observed_at else "",
+                "attributes": row.attributes or {},
+            }
+            for row in stored
+        ]
+    incident_id_var.set(str(incident_id))
+    run_id_var.set(run_id)
+    if mode == "sandbox":
+        _store.bind(str(incident_id), scenario or "unknown")
+    registry = ToolRegistry(_store, budget=get_settings().agent_tool_budget)
+    # The worker default budget is 8 inside the registry; settings may be lower.
+    registry.budget = max(get_settings().agent_tool_budget, 8)
+    emit = await _emit_factory(org_id, incident_id, uuid.UUID(run_id), redis)
+    await emit({"kind": "received", "agent": "system", "message": "Incident received.", "payload": {}})
+    state = initial_state(
+        incident_id=str(incident_id),
+        run_id=run_id,
+        title=title,
+        description=description,
+        service_name=service_name,
+        severity=severity,
+        detected_at=detected,
+        model_mode=(
+            "unconfigured"
+            if mode == "real" and not get_settings().live_llm_configured
+            else "groq"
+            if provider == "groq" and get_settings().live_llm_configured
+            else "deterministic"
+        ),
+        mode=mode,
+        evidence=prior_evidence,
+        max_rounds=get_settings().max_investigation_rounds,
+        max_steps=get_settings().max_graph_steps,
+    )
+    config = {
+        "configurable": {
+            "thread_id": run_id,
+            "registry": registry,
+            "store": _store,
+            "emit": emit,
+            "memory_items": memory_items,
+        },
+        "recursion_limit": 50,
+    }
+    try:
+        await graph.ainvoke(state, config)
+        snapshot = await graph.aget_state(config)
+        await _finish(run_id, snapshot, redis)
+    except Exception as exc:
+        log.exception("run_failed", error=str(exc))
+        async with SessionLocal() as session:
+            run, incident, _service = await _load(session, run_id)
+            run.status = "failed"
+            run.error = exc.__class__.__name__
+            run.finished_at = datetime.now(UTC)
+            incident.status = "failed"
+            await session.commit()
+            await append_event(
+                session,
+                org_id=incident.org_id,
+                incident_id=incident.id,
+                run_id=run.id,
+                kind="failed",
+                message=_failure_message(exc),
+                payload={},
+                redis=redis,
+            )
+
+
+async def resume_run(run_id: str, decision: dict, redis=None) -> None:
+    from app.db import SessionLocal
+
+    graph = await open_checkpointer()
+    async with SessionLocal() as session:
+        run, incident, _service = await _load(session, run_id)
+        org_id, incident_id = incident.org_id, incident.id
+        if (incident.mode or "sandbox") == "sandbox":
+            _store.bind(str(incident_id), incident.scenario_key or "unknown")
+    registry = ToolRegistry(_store, budget=8)
+    emit = await _emit_factory(org_id, incident_id, uuid.UUID(run_id), redis)
+    config = {
+        "configurable": {"thread_id": run_id, "registry": registry, "store": _store, "emit": emit},
+        "recursion_limit": 50,
+    }
+    await graph.ainvoke(Command(resume=decision), config)
+    snapshot = await graph.aget_state(config)
+    await _finish(run_id, snapshot, redis)
+
+
+async def _finish(run_id: str, snapshot, redis) -> None:
+    from app.db import SessionLocal
+
+    values: dict[str, Any] = snapshot.values
+    async with SessionLocal() as session:
+        run, incident, _service = await _load(session, run_id)
+        await _replace_children(session, run, incident, values)
+        if _paused(snapshot):
+            payload = _interrupt_payload(snapshot)
+            follow_up = payload.get("kind") == "follow_up"
+            run.status = "awaiting_input" if follow_up else "awaiting_approval"
+            incident.status = run.status
+            if not follow_up:
+                session.add(
+                    ApprovalRequest(
+                        org_id=incident.org_id,
+                        incident_id=incident.id,
+                        run_id=run.id,
+                        status="pending",
+                        payload=payload,
+                    )
+                )
+            await session.commit()
+            await append_event(
+                session,
+                org_id=incident.org_id,
+                incident_id=incident.id,
+                run_id=run.id,
+                kind="follow_up" if follow_up else "awaiting_approval",
+                message="The investigation is waiting for more context." if follow_up else "Remediation is waiting for a human decision.",
+                payload=payload,
+                redis=redis,
+            )
+            return
+        if values.get("critical_failure"):
+            run.status = "failed"
+            incident.status = "failed"
+        else:
+            run.status = "completed" if incident.status in {"resolved", "escalated", "failed"} else incident.status
+        run.finished_at = datetime.now(UTC)
+        await session.commit()
+        await append_event(
+            session,
+            org_id=incident.org_id,
+            incident_id=incident.id,
+            run_id=run.id,
+            kind="completed",
+            message=f"Run finished with status {incident.status}.",
+            payload={"status": incident.status},
+            redis=redis,
+        )
