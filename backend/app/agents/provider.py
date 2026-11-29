@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from pydantic import BaseModel
+
 from app.config import Settings
 
 
@@ -14,7 +16,7 @@ class ModelProvider(Protocol):
     async def narrate(self, system: str, user: str, *, max_tokens: int | None = None) -> tuple[str, dict]: ...
 
 
-async def complete_json(provider: ModelProvider, system: str, user: str, model: type, *, max_tokens: int | None = None):
+async def complete_json(provider: ModelProvider, system: str, user: str, model: type[BaseModel], *, max_tokens: int | None = None):
     """Validate a JSON reply. One retry, then the caller keeps the deterministic result."""
 
     import json

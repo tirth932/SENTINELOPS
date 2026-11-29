@@ -23,8 +23,6 @@ const nav = [
   { href: "#security", label: "Security" },
 ];
 
-const facts = ["Next.js", "FastAPI", "LangGraph", "Postgres + pgvector", "MCP"];
-
 export function Landing() {
   return (
     <div className="text-text">
@@ -113,12 +111,14 @@ function Hero() {
         </p>
         <h1 className="display max-w-xl">
           {words.map((word, index) => (
-            <span
-              key={`${word}-${index}`}
-              className={`word-rise inline-block ${index < 3 ? "gradient-text" : ""}`}
-              style={{ animationDelay: `${index * 40}ms` }}
-            >
-              {word}{" "}
+            <span key={`${word}-${index}`}>
+              {index > 0 ? " " : null}
+              <span
+                className={`word-rise inline-block ${index < 3 ? "gradient-text" : ""}`}
+                style={{ animationDelay: `${index * 40}ms` }}
+              >
+                {word}
+              </span>
             </span>
           ))}
         </h1>
@@ -135,12 +135,6 @@ function Hero() {
             <Link href="/login?demo=1">Use the demo account</Link>
           </Button>
         </div>
-        <p className="mt-3 font-mono text-xs text-muted">demo@sentinelops.dev · SentinelDemo!2026</p>
-        <ul className="mt-6 flex flex-wrap gap-x-4 gap-y-2 text-xs uppercase tracking-[0.14em] text-muted">
-          {facts.map((fact) => (
-            <li key={fact}>{fact}</li>
-          ))}
-        </ul>
       </div>
       <HeroMock />
     </section>

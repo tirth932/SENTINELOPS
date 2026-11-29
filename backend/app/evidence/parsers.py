@@ -485,16 +485,21 @@ def _otel(base: dict, parsed: dict) -> dict:
 
 
 def _nano(value: object) -> int | None:
-    if value is None or value == "":
+    if isinstance(value, bool) or value is None or value == "":
         return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return None
+    return None
 
 
 def _jaeger(base: dict, parsed: dict) -> dict:
-    traces = parsed.get("data") if isinstance(parsed.get("data"), list) else [parsed]
+    data = parsed.get("data")
+    traces = data if isinstance(data, list) else [parsed]
     events = []
     for trace in traces:
         if not isinstance(trace, dict):
@@ -535,8 +540,11 @@ def _k8s(base: dict, parsed: object) -> dict:
             continue
         reason = str(item.get("reason") or "")
         message = str(item.get("message") or "")
-        involved = item.get("involvedObject") if isinstance(item.get("involvedObject"), dict) else {}
-        name = str(involved.get("name") or item.get("metadata", {}).get("name") or "")
+        raw_involved = item.get("involvedObject")
+        involved = raw_involved if isinstance(raw_involved, dict) else {}
+        raw_metadata = item.get("metadata")
+        metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
+        name = str(involved.get("name") or metadata.get("name") or "")
         when = str(item.get("lastTimestamp") or item.get("eventTime") or "")
         content = f"kubernetes {reason} {name} {message} {when}".strip()
         events.append(_event("log", content, attributes={"format": "kubernetes", "reason": reason, "service": name}))

@@ -41,8 +41,10 @@ OpenTelemetry instruments FastAPI only when `OTEL_ENABLED=true`. Langfuse is use
 
 ## Health
 
-- `GET /api/v1/health` — process is up
-- `GET /api/v1/ready` — database and Redis answer
+- `GET /api/v1/health` — process is up. Returns `version`, `git_sha`, and `environment`. `git_sha` is empty unless the image was built with `--build-arg GIT_SHA`.
+- `GET /api/v1/ready` — database, Redis, and the upload directory answer. HTTP 503 when any of them does not.
+
+Production startup refuses a development `SECRET_KEY`, `COOKIE_SECURE=false`, `SEED_DEMO=true`, the Compose database password, and `LLM_PROVIDER=groq` with an empty key. See `docs/OPERATIONS.md` for backups, worker states, and the release workflow. That workflow builds an image and does not deploy.
 
 ## Release checklist
 

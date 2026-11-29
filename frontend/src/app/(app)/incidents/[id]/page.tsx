@@ -14,7 +14,7 @@ import { publishAlerts, readSeen, rememberSeen } from "@/lib/alerts";
 import { causeCopy, explainFinding, humanize, lookupEvent, lookupStatus, lookupTool, relativeTime, riskLabel, tabIntros, tidyRecord } from "@/lib/copy";
 import { alertsForEvents, deriveFlowState } from "@/lib/copy/flow";
 import type { IncidentDetail, Recommendation } from "@/lib/types";
-import { chainLabel, evidenceDeltaText, fingerprintText, processingText, selectionText, supportLabel } from "@/lib/investigation";
+import { chainLabel, evidenceDeltaText, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "@/lib/investigation";
 import { severityClass } from "@/lib/utils";
 
 function waitMessage(error: Error): string {
@@ -178,6 +178,7 @@ export default function IncidentPage() {
             <div className="mt-2 flex flex-wrap gap-2">
               <Badge className={severityClass(data.incident.severity)}>{data.incident.severity}</Badge>
               <StatusPill tone={status.tone} live={running || pending}>{status.label}</StatusPill>
+              <span className="text-xs text-muted">{runOutcomeLabel(data.run?.status ?? data.incident.status, data.report_status)}</span>
               {simulated ? <Badge>Simulated</Badge> : <Badge>Real evidence</Badge>}
               {pending ? <StatusPill tone="approval" live>Approval needed</StatusPill> : null}
             </div>
@@ -428,9 +429,11 @@ export default function IncidentPage() {
               id="more-evidence"
               type="file"
               className="mt-2 block text-sm"
+              disabled={attach.isPending}
               onChange={(event) => {
                 const file = event.target.files?.[0];
-                if (file) attach.mutate(file);
+                if (file && !attach.isPending) attach.mutate(file);
+                event.target.value = "";
               }}
             />
             <ul className="mt-3 space-y-1 text-sm">

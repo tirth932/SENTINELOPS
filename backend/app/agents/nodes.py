@@ -1022,7 +1022,8 @@ async def reporter(state: dict, config: dict) -> dict:
                 except Exception as exc:  # noqa: BLE001 — provider failures must not invent a report
                     errors.append(f"Live model narrative failed: {exc.__class__.__name__}")
                     report["narrative"] = ""
-    fingerprint = report.get("fingerprint") if isinstance(report.get("fingerprint"), dict) else {}
+    raw_fingerprint = report.get("fingerprint")
+    fingerprint = raw_fingerprint if isinstance(raw_fingerprint, dict) else {}
     if fingerprint.get("value"):
         usage["fingerprint"] = fingerprint["value"]
         usage["rules_version"] = fingerprint.get("rules_version")

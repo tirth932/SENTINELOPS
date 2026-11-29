@@ -22,11 +22,19 @@ export default function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["settings"], queryFn: () => api<Settings>("/settings") });
+  const user = query.data?.user;
   const [name, setName] = useState("");
-  const [showCurrent, setShowCurrent] = useState(false);
+  const [email, setEmail] = useState("");
+  const [synced, setSynced] = useState("");
+  const [showCurrent, setShowCurrent] = useState(true);
   const [showNext, setShowNext] = useState(false);
+  if (user && synced !== `${user.email}:${user.name}`) {
+    setSynced(`${user.email}:${user.name}`);
+    setName(user.name);
+    setEmail(user.email);
+  }
   const profile = useMutation({
-    mutationFn: () => api("/auth/me", { method: "PATCH", body: JSON.stringify({ name: name || query.data?.user.name }) }),
+    mutationFn: () => api("/auth/me", { method: "PATCH", body: JSON.stringify({ name, email }) }),
     onSuccess: () => {
       toast.success("Profile updated");
       void client.invalidateQueries({ queryKey: ["settings"] });
@@ -60,19 +68,24 @@ export default function SettingsPage() {
       </Card>
       <Card>
         <h2 className="font-medium">Profile</h2>
-        <p className="mt-1 text-sm text-muted">
-          {data?.user.email} · {data?.user.organization}
-        </p>
+        <p className="mt-1 text-sm text-muted">{data?.user.organization}</p>
         <form
-          className="mt-3 flex flex-wrap gap-2"
+          className="mt-3 grid gap-3"
           onSubmit={(event) => {
             event.preventDefault();
             profile.mutate();
           }}
         >
-          <Input name="name" value={name} placeholder={data?.user.name} onChange={(event) => setName(event.target.value)} />
-          <Button type="submit" variant="quiet">
-            Save name
+          <div>
+            <Label htmlFor="email">Email</Label>
+            <Input id="email" name="email" type="email" autoComplete="email" required value={email} onChange={(event) => setEmail(event.target.value)} />
+          </div>
+          <div>
+            <Label htmlFor="name">Name</Label>
+            <Input id="name" name="name" autoComplete="name" required minLength={2} value={name} onChange={(event) => setName(event.target.value)} />
+          </div>
+          <Button type="submit" variant="quiet" className="w-fit">
+            Save profile
           </Button>
         </form>
       </Card>
@@ -93,7 +106,20 @@ export default function SettingsPage() {
           <div>
             <Label htmlFor="current">Current password</Label>
             <div className="flex gap-2">
-              <Input id="current" name="current" type={showCurrent ? "text" : "password"} required />
+              <Input
+                id="current"
+                name="current"
+                autoComplete="off"
+                type={showCurrent ? "text" : "password"}
+                required
+                spellCheck={false}
+                className="bg-surface-2 text-text"
+                style={{
+                  WebkitTextFillColor: theme === "light" ? "#0b1220" : "#e6eaf2",
+                  color: theme === "light" ? "#0b1220" : "#e6eaf2",
+                  caretColor: theme === "light" ? "#0b1220" : "#e6eaf2",
+                }}
+              />
               <Button type="button" variant="quiet" onClick={() => setShowCurrent((value) => !value)} aria-label={showCurrent ? "Hide current password" : "Show current password"}>
                 {showCurrent ? "Hide" : "Show"}
               </Button>

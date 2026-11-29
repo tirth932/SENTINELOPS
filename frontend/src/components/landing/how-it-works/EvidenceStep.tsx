@@ -29,7 +29,7 @@ export function EvidenceStep({ motionOn, showTechnical }: { motionOn: boolean; s
             initial={motionOn ? { opacity: 0, y: 10 } : false}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.35, delay: index * 0.07, ease: "easeOut" }}
-            className="rounded-2xl border border-[var(--hw-border)] bg-[var(--hw-card)] p-3 shadow-[inset_0_1px_0_var(--highlight)]"
+            className="rounded-2xl border border-[var(--hw-border)] bg-[var(--hw-card)] p-2.5 shadow-[inset_0_1px_0_var(--highlight)]"
           >
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-semibold text-[var(--hw-ink)]">{card.title}</p>
@@ -45,7 +45,7 @@ export function EvidenceStep({ motionOn, showTechnical }: { motionOn: boolean; s
           </motion.li>
         ))}
       </ul>
-      <p className="mt-3 text-xs text-[var(--hw-muted)]">{EVIDENCE_NOTE}</p>
+      <p className="mt-2 text-xs text-[var(--hw-muted)]">{EVIDENCE_NOTE}</p>
     </div>
   );
 }

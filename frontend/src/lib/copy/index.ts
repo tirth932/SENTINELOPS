@@ -152,6 +152,18 @@ export const statusCopy: Record<string, StatusCopy> = {
   awaiting_input: { label: "Needs your answer", tone: "approval", meaning: "The run paused because it needs more context.", next: "Answer the question in Follow-up." },
   root_cause_identified: { label: "Cause found", tone: "healthy", meaning: "The verifier accepted a cause.", next: "Review the proposed fix if one is waiting." },
   completed: { label: "Finished", tone: "healthy", meaning: "The run finished and the report is saved.", next: "You can still ask a follow-up." },
+  partially_completed: {
+    label: "Partial",
+    tone: "warning",
+    meaning: "A specialist failed or timed out. The report is not a complete success.",
+    next: "Read which step failed, then investigate again if you need to.",
+  },
+  cancelled: {
+    label: "Cancelled",
+    tone: "warning",
+    meaning: "The worker stopped before the run finished. It was not marked complete.",
+    next: "Start the investigation again if you still need an answer.",
+  },
   resolved: { label: "Resolved", tone: "healthy", meaning: "This incident is closed.", next: "You can still ask a follow-up." },
   failed: { label: "Failed", tone: "critical", meaning: "The run or the fix did not succeed.", next: "Read the report, then start again if you need to." },
   escalated: { label: "Escalated", tone: "warning", meaning: "The run stopped without applying a fix.", next: "Read why, then decide if a person should take it from here." },

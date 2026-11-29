@@ -1,0 +1,29 @@
+name: release
+
+# Manual only. This builds an image and records the version. It does not push or deploy.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref to build
+        required: false
+        default: main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Identify
+        id: build
+        run: |
+          echo "version=0.1.0" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Build backend image
+        run: docker build -t "sentinelops-api:${{ steps.build.outputs.version }}" --build-arg "GIT_SHA=${{ steps.build.outputs.sha }}" backend
+      - name: Record
+        run: |
+          echo "Built sentinelops-api:${{ steps.build.outputs.version }} from ${{ steps.build.outputs.sha }}"
+          echo "This workflow does not push the image and does not deploy."

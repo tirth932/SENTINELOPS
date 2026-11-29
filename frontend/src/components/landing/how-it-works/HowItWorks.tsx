@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, motion, useInView, useTransform, type MotionValue } from "framer-motion";
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import { ApprovalStep } from "@/components/landing/how-it-works/ApprovalStep";
@@ -80,11 +80,11 @@ export function HowItWorks() {
 
   return (
     <section id="how" ref={ref} className="how-works how-tall relative lg:h-[500vh]" onKeyDown={onKeyDown}>
-      <div className="how-pin mx-auto flex w-full max-w-[1200px] flex-col px-4 py-6 lg:sticky lg:top-16 lg:h-[calc(100svh-5.25rem)] lg:overflow-hidden lg:py-3">
+      <div className="how-pin mx-auto flex w-full max-w-[1200px] flex-col px-4 py-6 lg:sticky lg:top-16 lg:h-[calc(100svh-4.5rem)] lg:overflow-hidden lg:py-2">
         <header className="shrink-0">
           <p className="text-xs uppercase tracking-[0.18em] text-accent">{HOW_HEADING.eyebrow}</p>
-          <h2 className="mt-2 max-w-3xl text-3xl font-semibold tracking-[-0.03em] text-[var(--hw-ink)] md:text-4xl">{HOW_HEADING.title}</h2>
-          <p className="mt-2 max-w-3xl text-sm leading-6 text-[var(--hw-muted)] md:text-base">{HOW_HEADING.subcopy}</p>
+          <h2 className="mt-1 max-w-3xl text-2xl font-semibold tracking-[-0.03em] text-[var(--hw-ink)] lg:text-3xl">{HOW_HEADING.title}</h2>
+          <p className="mt-1 max-w-3xl text-sm leading-5 text-[var(--hw-muted)]">{HOW_HEADING.subcopy}</p>
         </header>
         <Controls
           active={active}
@@ -158,7 +158,7 @@ function Controls({
 
 function Stepper({ active, onStep }: { active: number; onStep: (index: number) => void }) {
   return (
-    <nav aria-label="Investigation steps" className="min-h-0 overflow-y-auto pr-1">
+    <nav aria-label="Investigation steps" className="flex min-h-0 flex-col justify-center overflow-hidden pr-1">
       <ol>
         {HOW_STEPS.map((item, index) => {
           const state = index < active ? "done" : index === active ? "active" : "upcoming";
@@ -178,7 +178,7 @@ function Stepper({ active, onStep }: { active: number; onStep: (index: number) =
                 type="button"
                 onClick={() => onStep(index)}
                 aria-current={state === "active" ? "step" : undefined}
-                className="relative flex w-full items-start gap-3 py-2 pr-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                className="relative flex w-full items-start gap-3 py-1 pr-1 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
               >
                 <span
                   className={cn(
@@ -214,6 +214,47 @@ function Stepper({ active, onStep }: { active: number; onStep: (index: number) =
   );
 }
 
+function Fitted({ children, watch, enabled }: { children: ReactNode; watch: string; enabled: boolean }) {
+  const frame = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(1);
+
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    const frameEl = frame.current;
+    const contentEl = content.current;
+    if (!frameEl || !contentEl) return;
+    const measure = () => {
+      const available = frameEl.clientHeight;
+      const needed = contentEl.offsetHeight;
+      const next = available > 0 && needed > 0 ? Math.min(1, available / needed) : 1;
+      setScale((current) => (Math.abs(current - next) < 0.01 ? current : next));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(frameEl);
+    observer.observe(contentEl);
+    return () => observer.disconnect();
+  }, [enabled, watch]);
+
+  if (!enabled) return children;
+
+  return (
+    <div ref={frame} className="h-full min-h-0 overflow-hidden">
+      <div
+        ref={content}
+        style={{
+          transform: `scale(${scale})`,
+          transformOrigin: "top left",
+          width: `${100 / scale}%`,
+        }}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
 function Stage({ step, motionOn, stacked = false }: { step: HowStep; motionOn: boolean; stacked?: boolean }) {
   return (
     <div
@@ -222,22 +263,24 @@ function Stage({ step, motionOn, stacked = false }: { step: HowStep; motionOn: b
         !stacked && "h-full",
       )}
     >
-      <div className={cn("relative h-full overflow-y-auto rounded-[23px] bg-[var(--hw-canvas)]", stacked ? "max-h-none" : "max-h-full")}>
+      <div className={cn("relative flex h-full min-h-0 flex-col rounded-[23px] bg-[var(--hw-canvas)]", stacked ? "max-h-none" : "max-h-full")}>
         <div
           aria-hidden
           className="pointer-events-none absolute inset-0"
           style={{ backgroundImage: "radial-gradient(circle, var(--hw-grid) 1px, transparent 1.2px)", backgroundSize: "18px 18px" }}
         />
         <div aria-hidden className="pointer-events-none absolute -top-16 right-0 h-48 w-48 rounded-full bg-[color-mix(in_srgb,var(--approval)_35%,transparent)] blur-3xl" />
-        <div className="relative p-4 sm:p-5" aria-live={stacked ? undefined : "polite"}>
-          <div className="flex items-start justify-between gap-3">
-            <h3 className={cn("text-xl font-semibold tracking-tight text-[var(--hw-ink)]", step.human && "text-[var(--approval)]")}>{step.title}</h3>
-            <span className="shrink-0 rounded-full border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--hw-muted)]">
-              Simulated telemetry
-            </span>
+        <Fitted watch={`${step.id}-${motionOn}`} enabled={!stacked}>
+          <div className="relative p-3 sm:p-4" aria-live={stacked ? undefined : "polite"}>
+            <div className="flex items-start justify-between gap-3">
+              <h3 className={cn("text-xl font-semibold tracking-tight text-[var(--hw-ink)]", step.human && "text-[var(--approval)]")}>{step.title}</h3>
+              <span className="shrink-0 rounded-full border border-[var(--hw-border)] bg-[var(--hw-card)] px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-[var(--hw-muted)]">
+                Simulated telemetry
+              </span>
+            </div>
+            <StepBody step={step} motionOn={motionOn} />
           </div>
-          <StepBody step={step} motionOn={motionOn} />
-        </div>
+        </Fitted>
       </div>
     </div>
   );
@@ -254,26 +297,32 @@ function StepBody({ step, motionOn }: { step: HowStep; motionOn: boolean }) {
   return (
     <AnimatePresence mode="wait">
       <motion.div key={step.id} initial={motionOn ? { opacity: 0, y: 12 } : false} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -8 }} transition={{ duration: 0.35, ease: "easeOut" }}>
-        <p className="mt-4 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--hw-muted)]">What happens</p>
-        <p className="mt-1 text-sm leading-6 text-[var(--hw-ink)]">
-          <RichText text={step.what} />
-        </p>
-        <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--hw-muted)]">Why it matters</p>
-        <p className="mt-1 text-sm leading-6 text-[var(--hw-ink)]">
-          <RichText text={step.why} />
-        </p>
-        <p className="mt-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--hw-muted)]">What you see</p>
-        <div className="mt-2" key={motionOn ? "playing" : "still"}>
-          <Visual motionOn={motionOn} showTechnical={open} />
+        <div className="mt-3 lg:grid lg:grid-cols-[minmax(11rem,0.62fr)_minmax(0,1.38fr)] lg:items-start lg:gap-4">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--hw-muted)]">What happens</p>
+            <p className="mt-1 text-sm leading-5 text-[var(--hw-ink)]">
+              <RichText text={step.what} />
+            </p>
+            <p className="mt-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--hw-muted)]">Why it matters</p>
+            <p className="mt-1 text-sm leading-5 text-[var(--hw-ink)]">
+              <RichText text={step.why} />
+            </p>
+            <TechnicalDetail open={open} onToggle={() => setOpen((value) => !value)} code={step.technical} />
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {step.chips.map((chip) => (
+                <li key={chip} className={cn("rounded-full border px-2 py-1 text-[11px] font-semibold", step.human ? "border-[var(--approval)] text-[var(--approval)]" : "border-[var(--hw-border)] text-[var(--hw-ink)]")}>
+                  {chip}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div key={motionOn ? "playing" : "still"}>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[var(--hw-muted)]">What you see</p>
+            <div className="mt-2">
+              <Visual motionOn={motionOn} showTechnical={open} />
+            </div>
+          </div>
         </div>
-        <TechnicalDetail open={open} onToggle={() => setOpen((value) => !value)} code={step.technical} />
-        <ul className="mt-3 flex flex-wrap gap-2">
-          {step.chips.map((chip) => (
-            <li key={chip} className={cn("rounded-full border px-2 py-1 text-[11px] font-semibold", step.human ? "border-[var(--approval)] text-[var(--approval)]" : "border-[var(--hw-border)] text-[var(--hw-ink)]")}>
-              {chip}
-            </li>
-          ))}
-        </ul>
       </motion.div>
     </AnimatePresence>
   );

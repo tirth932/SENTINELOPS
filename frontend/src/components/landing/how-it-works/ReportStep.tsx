@@ -9,33 +9,21 @@ export function ReportStep({ motionOn }: { motionOn: boolean; showTechnical: boo
   const [hover, setHover] = useState<string | null>(null);
   return (
     <div className={motionOn ? "animate-none" : undefined}>
-      <article className="rounded-2xl border border-[var(--hw-border)] bg-[var(--hw-card)] p-4">
+      <article className="rounded-2xl border border-[var(--hw-border)] bg-[var(--hw-card)] p-3">
         <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[var(--hw-muted)]">INC-1042 · report</p>
-        <h4 className="mt-1 text-base font-semibold text-[var(--hw-ink)]">Executive summary</h4>
-        <ul className="mt-2 list-disc space-y-1 pl-4 text-sm leading-6 text-[var(--hw-ink)]">
-          {REPORT_DOC.summary.map((line, index) => (
-            <li key={line}>
-              {line}{" "}
-              <Cite id={REPORT_DOC.cites[Math.min(index, REPORT_DOC.cites.length - 1)].id} active={hover} onHover={setHover} />
-            </li>
-          ))}
-        </ul>
-        <p className="mt-3 text-sm text-[var(--hw-ink)]">
+        <h4 className="mt-1 text-sm font-semibold text-[var(--hw-ink)]">Executive summary</h4>
+        <p className="mt-1 text-sm leading-5 text-[var(--hw-ink)]">
+          {REPORT_DOC.summary[0]} <Cite id="EV-101" active={hover} onHover={setHover} />
+        </p>
+        <p className="mt-2 text-sm leading-5 text-[var(--hw-ink)]">
           <span className="font-semibold">Root cause. </span>
           {REPORT_DOC.cause} <Cite id="EV-104" active={hover} onHover={setHover} />
         </p>
-        <ol className="mt-3 flex flex-wrap gap-2 text-[11px] text-[var(--hw-muted)]">
-          {REPORT_DOC.timeline.map((item, index) => (
-            <li key={item} className="rounded-full border border-[var(--hw-border)] px-2 py-1">
-              {index + 1}. {item}
-            </li>
-          ))}
-        </ol>
-        <p className="mt-3 text-sm text-[var(--hw-ink)]">
+        <p className="mt-2 text-sm leading-5 text-[var(--hw-ink)]">
           <span className="font-semibold">Fix and result. </span>
           {REPORT_DOC.result}
         </p>
-        <ul className="mt-3 space-y-1">
+        <ul className="mt-2 space-y-0.5">
           {REPORT_DOC.cites.map((cite) => (
             <li
               key={cite.id}
@@ -48,7 +36,7 @@ export function ReportStep({ motionOn }: { motionOn: boolean; showTechnical: boo
             </li>
           ))}
         </ul>
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-2 flex flex-wrap gap-1.5">
           {REPORT_DOC.memory.map((item) => (
             <span
               key={item.label}
@@ -65,7 +53,7 @@ export function ReportStep({ motionOn }: { motionOn: boolean; showTechnical: boo
           ))}
         </div>
       </article>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <p className="text-sm text-[var(--hw-ink)]">{HOW_CTA.line}</p>
         <Button asChild size="sm">
           <Link href="/register">{HOW_CTA.console}</Link>

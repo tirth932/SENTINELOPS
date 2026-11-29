@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { chainLabel, evidenceDeltaText, fingerprintText, processingText, selectionText, supportLabel } from "./investigation";
+import { chainLabel, evidenceDeltaText, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "./investigation";
+
+describe("runOutcomeLabel", () => {
+  it("distinguishes a run that has not finished from a historical report", () => {
+    expect(runOutcomeLabel(null, "none")).toBe("Not started");
+    expect(runOutcomeLabel("queued")).toBe("Queued");
+    expect(runOutcomeLabel("running")).toBe("Running");
+    expect(runOutcomeLabel("partially_completed")).toBe("Partially completed");
+    expect(runOutcomeLabel("failed")).toBe("Failed");
+    expect(runOutcomeLabel("cancelled")).toBe("Cancelled");
+    expect(runOutcomeLabel("completed")).toBe("Completed");
+    expect(runOutcomeLabel("failed", "historical")).toBe("Historical report. The latest run did not replace it.");
+  });
+});
 
 describe("chainLabel", () => {
   it("stays blank when there is no edge", () => {

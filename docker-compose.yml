@@ -43,6 +43,7 @@ services:
       - ./backend/app:/app/app
       - ./backend/tests:/app/tests
       - ./backend/alembic:/app/alembic
+      - ./backend/alembic.ini:/app/alembic.ini
       - ./backend/var/uploads:/data/uploads
     depends_on:
       postgres:
@@ -87,5 +88,27 @@ services:
     depends_on:
       - api
 
+  backup:
+    image: pgvector/pgvector:pg16
+    profiles: ["backup"]
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: sentinel
+      PGPASSWORD: sentinel
+      PGDATABASE: sentinelops
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-7}
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-86400}
+    volumes:
+      - pgbackups:/backups
+      - ./ops:/ops:ro
+    entrypoint: ["bash", "/ops/backup_loop.sh"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   pgdata:
+  pgbackups:

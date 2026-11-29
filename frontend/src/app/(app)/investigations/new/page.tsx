@@ -154,7 +154,7 @@ export default function NewInvestigationPage() {
                 <Label htmlFor="files">Evidence</Label>
                 <p className="text-xs leading-5 text-muted">Optional. Drop, paste, or choose JPEG, PNG, WEBP, PDF, text, log, CSV, JSON, or YAML. 10 MB max. A photo does not replace the title or description.</p>
               </div>
-              <Button type="button" variant="quiet" className="w-full shrink-0 sm:w-auto" onClick={() => fileInput.current?.click()}>
+              <Button type="button" variant="quiet" className="w-full shrink-0 sm:w-auto" disabled={create.isPending} onClick={() => fileInput.current?.click()}>
                 Choose files
               </Button>
             </div>
@@ -164,6 +164,7 @@ export default function NewInvestigationPage() {
               type="file"
               multiple
               className="sr-only"
+              disabled={create.isPending}
               onChange={(event) => {
                 setFiles((current) => [...current, ...Array.from(event.target.files ?? [])]);
                 event.target.value = "";

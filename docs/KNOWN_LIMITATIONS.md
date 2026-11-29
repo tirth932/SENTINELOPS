@@ -23,6 +23,11 @@ These are properties of this build, not future wishes.
 - **Procedures are not auto-written.** That is a policy, not a bug.
 - **A2A is a design boundary only.**
 - **No Neo4j.** Blast radius is a SQL recursive query.
-- **Local database password** `sentinel` is for Compose. It is not a production secret.
+- **Local database password** `sentinel` is for Compose. It is not a production secret. `APP_ENV=production` refuses a URL that still uses it.
+- **Uploads are a host directory, not object storage.** Compose bind-mounts `./backend/var/uploads`. That survives an API container restart. An ephemeral container filesystem does not.
+- **Postgres backups are a second Compose volume.** `pgbackups` is not `pgdata`, and it is still the same host unless `BACKUP_DIR` is mounted elsewhere. Redis is not backed up and has no volume in Compose.
+- **`0002` downgrade is not a full reverse.** It drops tables added in that revision and does not undo the column changes. Tested downgrades are `0005` to `0004` and `0004` to `0003`.
+- **The API image installs dev tools and runs as root.** Compose runs pytest in that image.
+- **Nothing deploys to production by itself.** The release workflow only builds an image.
 - **MCP approval check** looks for `approval_requests.status = 'approve'` (the decision string).
 - **Playwright visual snapshots** are not stored in git. Overflow and role-based checks are.

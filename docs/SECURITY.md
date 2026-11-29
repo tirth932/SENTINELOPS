@@ -30,4 +30,10 @@ Next.js sends `X-Content-Type-Options`, `Referrer-Policy`, `X-Frame-Options`, an
 
 ## Production notes
 
-Change `SECRET_KEY`. Set `COOKIE_SECURE=true` behind HTTPS. Set `APP_ENV=production` so `SEED_DEMO` is ignored. Bind the MCP server to localhost. The Compose database password is a development default.
+`APP_ENV=production` refuses to boot with the development `SECRET_KEY`, `COOKIE_SECURE=false`, `SEED_DEMO=true`, the Compose database password, or Groq selected without `GROQ_API_KEY`. Development still ignores an empty Groq key and uses the deterministic narrator.
+
+Structured logs redact password, token, secret, API key, authorization, and database URL fields. They do not redact token counts.
+
+Attachment download and delete are limited to the caller's organization. A missing file is a 404. Log lines that match the prompt-injection pattern are excluded from causal evidence and are not tool instructions. Recommendations from the evidence engine stay `executable: false`.
+
+A scan of tracked files found no committed `.env` and no live cloud or Groq keys. The strings `AKIA` and `gsk_` appear only as alternatives inside the scrub expression in `backend/app/agents/report.py`.

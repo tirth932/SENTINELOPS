@@ -88,6 +88,35 @@ export function fingerprintText(fingerprint?: InvestigationFingerprint): string 
   return `Rules ${fingerprint.rules_version || "unrecorded"}. Fingerprint ${fingerprint.value.slice(0, 12)}.`;
 }
 
+export function runOutcomeLabel(status?: string | null, reportStatus?: string | null): string {
+  if (reportStatus === "historical") {
+    return "Historical report. The latest run did not replace it.";
+  }
+  switch (status) {
+    case null:
+    case undefined:
+    case "":
+    case "new":
+      return "Not started";
+    case "queued":
+      return "Queued";
+    case "running":
+    case "investigating":
+      return "Running";
+    case "partially_completed":
+      return "Partially completed";
+    case "failed":
+      return "Failed";
+    case "cancelled":
+      return "Cancelled";
+    case "completed":
+    case "resolved":
+      return "Completed";
+    default:
+      return status.replaceAll("_", " ");
+  }
+}
+
 export function processingText(processing?: ProcessingSummary): string {
   const unseen = processing?.lines_not_examined ?? 0;
   if (!processing || unseen <= 0) return "";

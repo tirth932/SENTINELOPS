@@ -2,14 +2,23 @@
 
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INSECURE_SECRETS = {
+    "dev-only-change-me",
+    "change-me-in-production",
+    "changeme",
+    "secret",
+}
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     app_env: str = "development"
+    app_version: str = "0.1.0"
+    git_sha: str = ""
     secret_key: str = "dev-only-change-me"
     database_url: str = "postgresql+asyncpg://sentinel:sentinel@localhost:5432/sentinelops"
     redis_url: str = "redis://localhost:6379/0"
@@ -53,6 +62,86 @@ class Settings(BaseSettings):
     mcp_port: int = Field(default=8001)
     upload_dir: str = "var/uploads"
     groq_vision_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"
+
+    @field_validator("llm_timeout_seconds", "tool_timeout_seconds", "agent_timeout_seconds")
+    @classmethod
+    def _positive_timeout(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("Timeouts must be greater than zero.")
+        return value
+
+    @field_validator(
+        "llm_max_tokens",
+        "embedding_dimensions",
+        "tool_retries",
+        "agent_tool_budget",
+        "max_investigation_rounds",
+        "max_graph_steps",
+        "run_timeout_seconds",
+        "investigation_token_budget",
+        "auth_rate_limit",
+        "auth_rate_window_seconds",
+        "investigation_rate_limit",
+    )
+    @classmethod
+    def _positive_int(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("Numeric configuration must be greater than zero.")
+        return value
+
+    @field_validator("session_ttl_hours")
+    @classmethod
+    def _session_ttl(cls, value: int) -> int:
+        if not 1 <= value <= 168:
+            raise ValueError("SESSION_TTL_HOURS must be between 1 and 168.")
+        return value
+
+    @field_validator("mcp_port")
+    @classmethod
+    def _port(cls, value: int) -> int:
+        if not 1 <= value <= 65535:
+            raise ValueError("MCP_PORT must be between 1 and 65535.")
+        return value
+
+    @field_validator("database_url")
+    @classmethod
+    def _database_url(cls, value: str) -> str:
+        if not value.startswith("postgresql+asyncpg://"):
+            raise ValueError("DATABASE_URL must start with postgresql+asyncpg://")
+        return value
+
+    @field_validator("redis_url")
+    @classmethod
+    def _redis_url(cls, value: str) -> str:
+        if not value.startswith(("redis://", "rediss://")):
+            raise ValueError("REDIS_URL must start with redis:// or rediss://")
+        return value
+
+    @field_validator("upload_dir")
+    @classmethod
+    def _upload_dir(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("UPLOAD_DIR must not be empty.")
+        return value
+
+    @model_validator(mode="after")
+    def _production_guard(self) -> "Settings":
+        if self.app_env != "production":
+            return self
+        problems: list[str] = []
+        if self.secret_key.strip() in _INSECURE_SECRETS or len(self.secret_key.strip()) < 32:
+            problems.append("SECRET_KEY is a development default or shorter than 32 characters.")
+        if not self.cookie_secure:
+            problems.append("COOKIE_SECURE must be true in production.")
+        if self.seed_demo:
+            problems.append("SEED_DEMO must be false in production.")
+        if "sentinel:sentinel@" in self.database_url:
+            problems.append("DATABASE_URL uses the Compose development password.")
+        if self.llm_provider == "groq" and not self.groq_api_key.strip():
+            problems.append("GROQ_API_KEY is required when LLM_PROVIDER=groq in production.")
+        if problems:
+            raise ValueError(" ".join(problems))
+        return self
 
     @property
     def cors_origin_list(self) -> list[str]:

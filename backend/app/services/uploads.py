@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.files.extract import extract
@@ -66,19 +66,26 @@ async def store_upload(
     session.add(attachment)
     await session.flush()
     key = f"{incident.org_id}/{incident.id}/{attachment.id}{ext}"
-    get_storage().put(key, data)
-    attachment.object_key = key
-    session.add(ExtractionJob(attachment_id=attachment.id, status="pending"))
-    await append_event(
-        session,
-        org_id=incident.org_id,
-        incident_id=incident.id,
-        run_id=None,
-        kind="upload",
-        message=f"Uploaded {attachment.filename}.",
-        payload={"attachment_id": str(attachment.id), "status": "uploaded"},
-        redis=None,
-    )
+    written = False
+    try:
+        get_storage().put(key, data)
+        written = True
+        attachment.object_key = key
+        session.add(ExtractionJob(attachment_id=attachment.id, status="pending"))
+        await append_event(
+            session,
+            org_id=incident.org_id,
+            incident_id=incident.id,
+            run_id=None,
+            kind="upload",
+            message=f"Uploaded {attachment.filename}.",
+            payload={"attachment_id": str(attachment.id), "status": "uploaded"},
+            redis=None,
+        )
+    except Exception:
+        if written:
+            get_storage().delete(key)
+        raise
     return attachment
 
 
@@ -97,7 +104,15 @@ async def extract_attachment(attachment_id: str, redis=None) -> None:
             job.status = "processing"
         await session.commit()
         try:
+            if not get_storage().exists(attachment.object_key):
+                raise FileNotFoundError(attachment.object_key)
             data = get_storage().get(attachment.object_key)
+            await session.execute(
+                delete(EvidenceRecord).where(
+                    EvidenceRecord.incident_id == attachment.incident_id,
+                    EvidenceRecord.evidence_key.like(f"ev-{attachment.sha256[:10]}-%"),
+                )
+            )
             fragments, injection = extract(attachment.filename, data)
             ext = extension_of(attachment.filename)
             for index, fragment in enumerate(fragments, start=1):
@@ -113,6 +128,7 @@ async def extract_attachment(attachment_id: str, redis=None) -> None:
                     source_type = "log"
                 attributes = dict(fragment.get("attributes") or {})
                 attributes["untrusted"] = True
+                attributes["attachment_id"] = str(attachment.id)
                 attributes["injection"] = bool(injection or fragment.get("injection"))
                 attributes["filename"] = attachment.filename
                 session.add(
@@ -146,6 +162,9 @@ async def extract_attachment(attachment_id: str, redis=None) -> None:
             )
             await session.commit()
         except Exception as exc:
+            from app.logging import log
+
+            log.error("extraction_failed", error_category="storage", error_type=exc.__class__.__name__)
             attachment.status = "failed"
             attachment.error = exc.__class__.__name__
             if job is not None:

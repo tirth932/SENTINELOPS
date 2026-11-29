@@ -98,6 +98,31 @@ html {
   scrollbar-color: var(--border) transparent;
 }
 
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active {
+  -webkit-text-fill-color: #0b1220 !important;
+  caret-color: #0b1220 !important;
+  color: #0b1220 !important;
+  background-color: #f1f3f8 !important;
+  -webkit-box-shadow: 0 0 0 1000px #f1f3f8 inset !important;
+  box-shadow: 0 0 0 1000px #f1f3f8 inset !important;
+  transition: background-color 9999s ease-out 0s;
+}
+
+.dark input:-webkit-autofill,
+.dark input:-webkit-autofill:hover,
+.dark input:-webkit-autofill:focus,
+.dark input:-webkit-autofill:active {
+  -webkit-text-fill-color: #e6eaf2 !important;
+  caret-color: #e6eaf2 !important;
+  color: #e6eaf2 !important;
+  background-color: #0f1522 !important;
+  -webkit-box-shadow: 0 0 0 1000px #0f1522 inset !important;
+  box-shadow: 0 0 0 1000px #0f1522 inset !important;
+}
+
 html::-webkit-scrollbar {
   width: 8px;
   height: 8px;

@@ -52,7 +52,8 @@ def record_text(record: dict | None) -> str:
     if "summary" in record or "root_cause" in record:
         record = {"report": record}
     sections: list[str] = []
-    context = record.get("context") if isinstance(record.get("context"), dict) else {}
+    raw_context = record.get("context")
+    context = raw_context if isinstance(raw_context, dict) else {}
     context_lines = [
         f"{label}: {_clip(context.get(key), 1500)}"
         for label, key in (
@@ -69,7 +70,8 @@ def record_text(record: dict | None) -> str:
     ]
     if context_lines:
         sections.append("Operator record\n" + "\n".join(context_lines))
-    evidence = record.get("evidence") if isinstance(record.get("evidence"), list) else []
+    raw_evidence = record.get("evidence")
+    evidence = raw_evidence if isinstance(raw_evidence, list) else []
     evidence_lines = []
     for item in evidence:
         if not isinstance(item, dict):
@@ -189,9 +191,12 @@ def deterministic_followup(question: str, record: dict | None) -> str | None:
     if intent is None:
         return None
     record = record or {}
-    evidence = [item for item in (record.get("evidence") or []) if isinstance(item, dict)]
-    report = record.get("report") if isinstance(record.get("report"), dict) else {}
-    cause = report.get("root_cause") if isinstance(report.get("root_cause"), dict) else {}
+    raw_rows = record.get("evidence")
+    evidence = [item for item in (raw_rows if isinstance(raw_rows, list) else []) if isinstance(item, dict)]
+    raw_report = record.get("report")
+    report = raw_report if isinstance(raw_report, dict) else {}
+    raw_cause = report.get("root_cause")
+    cause = raw_cause if isinstance(raw_cause, dict) else {}
     previous = str(cause.get("category") or "")
     rows = evidence
     if intent == "without_db":
@@ -208,7 +213,8 @@ def deterministic_followup(question: str, record: dict | None) -> str | None:
         ]
     from app.evidence.engine import analyze_evidence
 
-    context = record.get("context") if isinstance(record.get("context"), dict) else {}
+    raw_context = record.get("context")
+    context = raw_context if isinstance(raw_context, dict) else {}
     analysis = analyze_evidence(rows, title=str(context.get("title") or ""), description=str(context.get("description") or ""))
     if analysis is None:
         if intent == "without_file":
@@ -293,7 +299,8 @@ def deterministic_followup(question: str, record: dict | None) -> str | None:
             body = "No recovery line was stored, so the cited failure is still the current evidence."
     elif intent == "upload_delta":
         saved_ids: set[str] = set()
-        for claim in report.get("claims") or []:
+        raw_claims = report.get("claims")
+        for claim in raw_claims if isinstance(raw_claims, list) else []:
             if isinstance(claim, dict):
                 saved_ids.update(str(item) for item in claim.get("evidence_ids") or [])
         fresh = [str(item.get("id")) for item in evidence if item.get("id") and str(item.get("id")) not in saved_ids]
@@ -316,8 +323,10 @@ async def answer_question(question: str, record: dict | None) -> str:
     direct = deterministic_followup(question, record)
     if direct:
         return direct
-    evidence = record.get("evidence") if isinstance(record.get("evidence"), list) else []
-    report = record.get("report") if isinstance(record.get("report"), dict) else {}
+    raw_evidence = record.get("evidence")
+    evidence = [item for item in (raw_evidence if isinstance(raw_evidence, list) else []) if isinstance(item, dict)]
+    raw_report = record.get("report")
+    report = raw_report if isinstance(raw_report, dict) else {}
     matched, specific = filter_evidence(question, evidence, report)
     if specific and not matched:
         return "No stored evidence matched that question. Nothing was invented."
@@ -343,10 +352,11 @@ async def answer_question(question: str, record: dict | None) -> str:
         return fallback
     from app.agents.report import accept_narrative
 
-    evidence = record.get("evidence") if isinstance(record, dict) else None
+    raw_evidence = record.get("evidence") if isinstance(record, dict) else None
+    evidence_rows = raw_evidence if isinstance(raw_evidence, list) else []
     evidence_ids = {
         str(item.get("id"))
-        for item in evidence or []
+        for item in evidence_rows
         if isinstance(item, dict) and item.get("id")
     }
     accepted = accept_narrative(cleaned, evidence_ids, False)

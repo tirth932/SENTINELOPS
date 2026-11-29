@@ -11,7 +11,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, EmailStr, Field
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CSRF_COOKIE, SESSION_COOKIE, Principal, get_db, get_principal, require_csrf
@@ -19,6 +19,7 @@ from app.config import get_settings
 from app.errors import AppError, ConflictError, NotFoundError, UnavailableError
 from app.evaluation.execute import run_scenario, score
 from app.evaluation.expectations import EXPECTATIONS
+from app.logging import request_id_var
 from app.models import (
     AgentRun,
     AgentTask,
@@ -34,6 +35,7 @@ from app.models import (
     EvaluationResult,
     EvaluationRun,
     EvidenceRecord,
+    ExtractionJob,
     Incident,
     IncidentEvent,
     Membership,
@@ -71,6 +73,7 @@ class LoginIn(BaseModel):
 
 class ProfileIn(BaseModel):
     name: str = Field(min_length=2, max_length=200)
+    email: EmailStr | None = None
 
 
 class PasswordIn(BaseModel):
@@ -149,27 +152,52 @@ async def _org_name(session: AsyncSession, org_id) -> str:
     return org.name if org else ""
 
 
+def _job_id(name: str, args: tuple[object, ...]) -> str | None:
+    if not args:
+        return None
+    if name == "run_investigation":
+        return f"run:{args[0]}"
+    if name == "process_attachment":
+        return f"attachment:{args[0]}"
+    return None
+
+
 async def _enqueue(request: Request, name: str, *args: object) -> None:
     pool = getattr(request.app.state, "arq", None)
     if pool is None:
         raise UnavailableError("The job queue is unavailable.")
+    request_id = request_id_var.get()
+    job_id = _job_id(name, args)
     try:
-        job = await pool.enqueue_job(name, *args)
+        if job_id is None:
+            job = await pool.enqueue_job(name, *args, request_id)
+        else:
+            job = await pool.enqueue_job(name, *args, request_id, _job_id=job_id)
     except Exception as exc:  # noqa: BLE001
         raise UnavailableError("Could not enqueue the job.") from exc
-    if job is None:
+    if job is None and job_id is None:
         raise UnavailableError("The job queue rejected the job.")
 
 
 @router.get("/health")
 async def health() -> dict:
-    return {"status": "ok", "service": "sentinelops-api"}
+    settings = get_settings()
+    return {
+        "status": "ok",
+        "service": "sentinelops-api",
+        "version": settings.app_version,
+        "git_sha": settings.git_sha,
+        "environment": settings.app_env,
+    }
 
 
 @router.get("/ready")
 async def ready(request: Request, session: AsyncSession = Depends(get_db)):
+    from app.storage import directory_writable
+
     database = True
     redis_ok = True
+    storage_ok = directory_writable(get_settings().upload_dir)
     try:
         await session.execute(text("SELECT 1"))
     except Exception:
@@ -184,7 +212,7 @@ async def ready(request: Request, session: AsyncSession = Depends(get_db)):
             rate_limit_backend = "redis"
         except Exception:
             redis_ok = False
-    status = 200 if database and redis_ok else 503
+    status = 200 if database and redis_ok and storage_ok else 503
     from fastapi.responses import JSONResponse
 
     return JSONResponse(
@@ -192,6 +220,7 @@ async def ready(request: Request, session: AsyncSession = Depends(get_db)):
             "status": "ready" if status == 200 else "degraded",
             "database": database,
             "redis": redis_ok,
+            "storage": storage_ok,
             "rate_limit_backend": rate_limit_backend,
         },
         status_code=status,
@@ -308,6 +337,13 @@ async def update_me(
     if user is None:
         raise NotFoundError("User not found.")
     user.name = body.name
+    if body.email is not None:
+        email = body.email.lower()
+        if email != user.email:
+            taken = await session.scalar(select(User).where(User.email == email))
+            if taken is not None:
+                raise ConflictError("An account with that email already exists.")
+            user.email = email
     await session.commit()
     return {"user": _user(user, await _org_name(session, principal.org_id), principal.role)}
 
@@ -652,6 +688,7 @@ async def get_incident(
             select(IncidentEvent).where(IncidentEvent.incident_id == incident.id).order_by(IncidentEvent.seq)
         )
     ).all()
+    report, report_status = _visible_report(run, previous_run)
     return {
         "incident": {
             **_incident_brief(incident, {service.id: service.name} if service else {}),
@@ -734,7 +771,8 @@ async def get_incident(
                 await session.scalars(select(Attachment).where(Attachment.incident_id == incident.id))
             ).all()
         ],
-        "report": _report_with_history(run, previous_run),
+        "report": report,
+        "report_status": report_status,
         "events": [
             {"seq": row.seq, "kind": row.kind, "message": row.message, "payload": row.payload, "created_at": row.created_at.isoformat()}
             for row in events
@@ -766,7 +804,16 @@ async def upload_attachment(
         data=data,
         user_id=principal.user.id,
     )
-    await session.commit()
+    written_key = attachment.object_key
+    try:
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        from app.storage import get_storage
+
+        if written_key and written_key != "pending":
+            get_storage().delete(written_key)
+        raise
     if attachment.status == "uploaded":
         await _enqueue(request, "process_attachment", str(attachment.id))
     return {
@@ -789,9 +836,21 @@ async def download_attachment(
     attachment = await session.get(Attachment, attachment_id)
     if attachment is None or attachment.incident_id != incident.id or attachment.org_id != principal.org_id:
         raise NotFoundError("Attachment not found.")
+    from app.logging import log
     from app.storage import get_storage
 
-    body = get_storage().get(attachment.object_key)
+    storage = get_storage()
+    try:
+        if attachment.object_key == "pending" or not storage.exists(attachment.object_key):
+            raise NotFoundError("The file is no longer stored.")
+        body = storage.get(attachment.object_key)
+    except NotFoundError:
+        raise
+    except (FileNotFoundError, ValueError) as exc:
+        raise NotFoundError("The file is no longer stored.") from exc
+    except OSError as exc:
+        log.error("storage_read_failed", error_category="storage", error_type=exc.__class__.__name__)
+        raise UnavailableError("The file could not be read.") from exc
     return Response(content=body, media_type=attachment.media_type, headers={"Content-Disposition": f'inline; filename="{attachment.filename}"'})
 
 
@@ -806,9 +865,25 @@ async def delete_attachment(
     attachment = await session.get(Attachment, attachment_id)
     if attachment is None or attachment.incident_id != incident.id or attachment.org_id != principal.org_id:
         raise NotFoundError("Attachment not found.")
+    from app.logging import log
     from app.storage import get_storage
 
-    get_storage().delete(attachment.object_key)
+    prefix = f"ev-{attachment.sha256[:10]}-%"
+    await session.execute(delete(ExtractionJob).where(ExtractionJob.attachment_id == attachment.id))
+    await session.execute(
+        delete(EvidenceRecord).where(
+            EvidenceRecord.incident_id == incident.id,
+            or_(
+                EvidenceRecord.evidence_key.like(prefix),
+                EvidenceRecord.attributes["attachment_id"].astext == str(attachment.id),
+            ),
+        )
+    )
+    try:
+        get_storage().delete(attachment.object_key)
+    except (OSError, ValueError) as exc:
+        log.error("storage_delete_failed", error_category="storage", error_type=exc.__class__.__name__)
+        raise UnavailableError("The file could not be deleted.") from exc
     await session.delete(attachment)
     await session.commit()
     return {"ok": True}
@@ -950,11 +1025,25 @@ def _run_dict(run: AgentRun | None) -> dict | None:
     }
 
 
+def _visible_report(run: AgentRun | None, previous: AgentRun | None) -> tuple[dict, str]:
+    current = (run.report if run else None) or {}
+    prior = (previous.report if previous else None) or {}
+    if run is not None and not current and prior:
+        report = dict(prior)
+        report["report_note"] = "This report is from an earlier run. The latest run did not replace it."
+        return report, "historical"
+    if current:
+        return _report_with_history(run, previous), "current"
+    return {}, "none"
+
+
 def _report_with_history(run: AgentRun | None, previous: AgentRun | None) -> dict:
     report = dict((run.report if run else {}) or {})
     prior_report = (previous.report if previous else {}) or {}
-    prior = prior_report.get("root_cause") if isinstance(prior_report.get("root_cause"), dict) else {}
-    current = report.get("root_cause") if isinstance(report.get("root_cause"), dict) else {}
+    raw_prior = prior_report.get("root_cause")
+    prior = raw_prior if isinstance(raw_prior, dict) else {}
+    raw_current = report.get("root_cause")
+    current = raw_current if isinstance(raw_current, dict) else {}
     if prior and prior.get("category"):
         report["previous_conclusion"] = {
             "category": prior.get("category"),
@@ -972,8 +1061,10 @@ def _evidence_delta(report: dict, prior_report: dict, previous_exists: bool | No
         previous_exists = bool(prior_report)
     if not previous_exists:
         return None
-    current = report.get("fingerprint") if isinstance(report.get("fingerprint"), dict) else {}
-    prior = prior_report.get("fingerprint") if isinstance(prior_report.get("fingerprint"), dict) else {}
+    raw_current = report.get("fingerprint")
+    current = raw_current if isinstance(raw_current, dict) else {}
+    raw_prior = prior_report.get("fingerprint")
+    prior = raw_prior if isinstance(raw_prior, dict) else {}
     if not prior.get("value") or not current.get("value"):
         return {
             "available": False,
@@ -981,8 +1072,10 @@ def _evidence_delta(report: dict, prior_report: dict, previous_exists: bool | No
         }
     current_ids = {str(item) for item in current.get("evidence_ids") or []}
     prior_ids = {str(item) for item in prior.get("evidence_ids") or []}
-    prior_cause = prior_report.get("root_cause") if isinstance(prior_report.get("root_cause"), dict) else {}
-    current_cause = report.get("root_cause") if isinstance(report.get("root_cause"), dict) else {}
+    raw_prior_cause = prior_report.get("root_cause")
+    prior_cause = raw_prior_cause if isinstance(raw_prior_cause, dict) else {}
+    raw_current_cause = report.get("root_cause")
+    current_cause = raw_current_cause if isinstance(raw_current_cause, dict) else {}
     return {
         "available": True,
         "new_ids": sorted(current_ids - prior_ids),
@@ -1032,7 +1125,12 @@ async def start_investigation(
     except UnavailableError:
         run.status = "failed"
         run.error = "queue_unavailable"
-        incident.status = "failed"
+        run.finished_at = datetime.now(UTC)
+        from app.services.runs import restore_prior_incident
+
+        restored = await restore_prior_incident(session, incident, run.id)
+        if not restored:
+            incident.status = "failed"
         await session.commit()
         raise
     return {"run_id": str(run.id), "status": "queued", "model_provider": provider}

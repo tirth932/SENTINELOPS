@@ -14,7 +14,7 @@ from app.api.v1.routes import router
 from app.config import get_settings
 from app.db import SessionLocal
 from app.errors import AppError
-from app.logging import log, new_request_id, request_id_var, setup_logging
+from app.logging import log, new_request_id, request_id_var, service_var, setup_logging
 
 
 def _migrate() -> None:
@@ -25,22 +25,31 @@ def _migrate() -> None:
     command.upgrade(Config("alembic.ini"), "head")
 
 
+async def apply_migrations(attempts: int = 30, pause: float = 1.0) -> None:
+    """Retry while Postgres starts, then raise. A failed migration does not boot the API."""
+    last_error: Exception | None = None
+    for _ in range(attempts):
+        try:
+            await asyncio.to_thread(_migrate)
+            return
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+            await asyncio.sleep(pause)
+    log.error("migration_failed", error_category="migration", error_type=(last_error or RuntimeError).__class__.__name__)
+    if last_error is None:
+        raise RuntimeError("migration_failed")
+    raise last_error
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     setup_logging()
+    service_var.set("sentinelops-api")
     settings = get_settings()
-    last_error: Exception | None = None
-    for _ in range(30):
-        try:
-            await asyncio.to_thread(_migrate)
-            last_error = None
-            break
-        except Exception as exc:  # noqa: BLE001
-            last_error = exc
-            await asyncio.sleep(1)
-    if last_error:
-        log.error("migration_failed", error=str(last_error))
-        raise last_error
+    await apply_migrations()
+    from app.services.runs import sweep_stuck_runs
+
+    await sweep_stuck_runs()
     import redis.asyncio as redis
     from arq import create_pool
     from arq.connections import RedisSettings
@@ -59,7 +68,7 @@ async def lifespan(app: FastAPI):
         app.state.redis = client
         app.state.arq = await create_pool(RedisSettings.from_dsn(settings.redis_url))
     except Exception as exc:  # noqa: BLE001 — the API can serve with a process-local limit
-        log.warning("redis_unavailable", error=exc.__class__.__name__)
+        log.warning("redis_unavailable", error_category="redis", error_type=exc.__class__.__name__)
         if app.state.redis is None and client is not None:
             await client.aclose()
     if settings.seed_demo and settings.app_env != "production":
@@ -104,6 +113,7 @@ app.include_router(router)
 async def request_ids(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or new_request_id()
     token = request_id_var.set(request_id)
+    service_var.set("sentinelops-api")
     try:
         response = await call_next(request)
     finally:
@@ -135,5 +145,5 @@ async def validation_error(request: Request, exc: RequestValidationError):
 
 @app.exception_handler(Exception)
 async def unhandled(request: Request, exc: Exception):
-    log.exception("unhandled", path=request.url.path)
+    log.exception("unhandled", error_category="internal", path=request.url.path)
     return JSONResponse(_envelope("internal_error", "The request failed.", request), status_code=500)

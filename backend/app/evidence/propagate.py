@@ -6,6 +6,23 @@ import re
 from datetime import datetime
 
 
+def _delta(left: dict | None, right: dict | None) -> float | None:
+    if left is None or right is None:
+        return None
+    start = aware(str(left.get("timestamp") or ""))
+    end = aware(str(right.get("timestamp") or ""))
+    if start is None or end is None:
+        return None
+    return (end - start).total_seconds()
+
+
+def _sort_time(signal: dict) -> datetime:
+    parsed = aware(str(signal.get("timestamp") or ""))
+    if parsed is None:
+        return datetime.min
+    return parsed
+
+
 def aware(value: str) -> datetime | None:
     if not value:
         return None
@@ -29,8 +46,11 @@ def build_chain(signals: list[dict]) -> tuple[list[dict], list[dict]]:
     pressure = _earliest(signals, {"too_many_connections", "pool_timeout"})
     retry = _earliest(signals, {"retry"})
     retry_missing = ["Retry or worker-concurrency telemetry was not in the stored evidence."] if pressure and upstream and retry is None else []
-    if upstream and pressure and aware(upstream["timestamp"]) < aware(pressure["timestamp"]):
-        gap = (aware(pressure["timestamp"]) - aware(upstream["timestamp"])).total_seconds()
+    if upstream is not None and pressure is not None:
+        gap = _delta(upstream, pressure)
+    else:
+        gap = None
+    if upstream is not None and pressure is not None and gap is not None and gap > 0:
         edges.append(
             _edge(
                 "triggers",
@@ -44,8 +64,11 @@ def build_chain(signals: list[dict]) -> tuple[list[dict], list[dict]]:
                 alternative="The connection pressure may be a separate failure that only happened later.",
             )
         )
-    if upstream and retry and aware(upstream["timestamp"]) < aware(retry["timestamp"]):
-        gap = (aware(retry["timestamp"]) - aware(upstream["timestamp"])).total_seconds()
+    if upstream is not None and retry is not None:
+        gap = _delta(upstream, retry)
+    else:
+        gap = None
+    if upstream is not None and retry is not None and gap is not None and gap > 0:
         edges.append(
             _edge(
                 "pressures",
@@ -57,8 +80,11 @@ def build_chain(signals: list[dict]) -> tuple[list[dict], list[dict]]:
                 "The timeout precedes the retries. The retries are a later mechanism, not a second root cause.",
             )
         )
-    if retry and pressure and aware(retry["timestamp"]) < aware(pressure["timestamp"]):
-        gap = (aware(pressure["timestamp"]) - aware(retry["timestamp"])).total_seconds()
+    if retry is not None and pressure is not None:
+        gap = _delta(retry, pressure)
+    else:
+        gap = None
+    if retry is not None and pressure is not None and gap is not None and gap > 0:
         edges.append(
             _edge(
                 "pressures",
@@ -72,8 +98,11 @@ def build_chain(signals: list[dict]) -> tuple[list[dict], list[dict]]:
         )
     deploy = _earliest(signals, {"deploy"})
     error = _earliest(signals, {"error"})
-    if deploy and error and aware(deploy["timestamp"]) < aware(error["timestamp"]):
-        gap = (aware(error["timestamp"]) - aware(deploy["timestamp"])).total_seconds()
+    if deploy is not None and error is not None:
+        gap = _delta(deploy, error)
+    else:
+        gap = None
+    if deploy is not None and error is not None and gap is not None and gap > 0:
         edges.append(
             _edge(
                 "temporal",
@@ -109,15 +138,15 @@ def read_timeline(items: list[dict], signals: list[dict], chain: list[dict]) -> 
         return notes
     errors = [signal for signal in signals if signal["kind"] == "error" and aware(signal.get("timestamp") or "")]
     if errors:
-        first = min(errors, key=lambda signal: aware(signal["timestamp"]))
+        first = min(errors, key=_sort_time)
         notes.append(f"First confirmed failure at {first['timestamp']} in {first['evidence_id']}.")
     deploys = [signal for signal in signals if signal["kind"] == "deploy" and aware(signal.get("timestamp") or "")]
     if deploys:
-        first = min(deploys, key=lambda signal: aware(signal["timestamp"]))
+        first = min(deploys, key=_sort_time)
         notes.append(f"Deployment marker at {first['timestamp']} in {first['evidence_id']}. This is a marker, not a cause.")
     pressure = [signal for signal in signals if signal["kind"] in {"too_many_connections", "pool_timeout", "cpu", "disk_full"} and aware(signal.get("timestamp") or "")]
     if pressure:
-        first = min(pressure, key=lambda signal: aware(signal["timestamp"]))
+        first = min(pressure, key=_sort_time)
         notes.append(f"Resource pressure is first cited at {first['timestamp']} in {first['evidence_id']}.")
     for edge in chain:
         if edge["relation"] != "triggers" or edge.get("gap_seconds") is None:
@@ -197,7 +226,7 @@ def _earliest(signals: list[dict], kinds: set[str]) -> dict | None:
     rows = [signal for signal in signals if signal.get("kind") in kinds and aware(signal.get("timestamp") or "")]
     if not rows:
         return None
-    return min(rows, key=lambda signal: aware(signal["timestamp"]))
+    return min(rows, key=_sort_time)
 
 
 def _edge(
@@ -261,9 +290,9 @@ def _call_edges(signals: list[dict]) -> list[dict]:
         other = by_service.get(target)
         if other is None or other["evidence_id"] == signal["evidence_id"]:
             continue
-        if not aware(other.get("timestamp") or ""):
+        gap = _delta(signal, other)
+        if gap is None:
             continue
-        gap = (aware(other["timestamp"]) - aware(signal["timestamp"])).total_seconds()
         edges.append(
             _edge(
                 "temporal",
