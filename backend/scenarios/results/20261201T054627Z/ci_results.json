@@ -1,0 +1,31 @@
+{
+  "github_actions_executed": false,
+  "reason": "The gh CLI is not installed on this machine, so the existing ci workflow was not dispatched.",
+  "workflow": ".github/workflows/ci.yml",
+  "local_equivalents": [
+    {
+      "job": "backend unit",
+      "command": "ruff check app tests scenarios; mypy app; pytest -q --tb=line -m \"not integration and not live\"",
+      "exit_code": 0,
+      "count": "134 passed, 14 deselected"
+    },
+    {
+      "job": "integration",
+      "command": "docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps -e DATABASE_URL=postgresql+asyncpg://sentinel:sentinel@postgres:5432/sentinelops -e REDIS_URL=redis://:sentinelops-dev@redis:6379/0 -e LLM_PROVIDER=deterministic api pytest -q --tb=line -m integration",
+      "exit_code": 0,
+      "count": "14 passed, 134 deselected"
+    },
+    {
+      "job": "frontend",
+      "command": "pnpm exec tsc --noEmit; pnpm exec eslint .; pnpm test; pnpm build",
+      "exit_code": 0,
+      "count": "vitest 37 passed; Next.js 16.4.6 build compiled"
+    },
+    {
+      "job": "e2e",
+      "command": "pnpm exec playwright test --project=chromium-desktop --project=chromium-mobile --project=firefox-desktop --project=webkit-desktop",
+      "exit_code": 0,
+      "count": "40 passed"
+    }
+  ]
+}

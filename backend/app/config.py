@@ -63,6 +63,20 @@ class Settings(BaseSettings):
     upload_dir: str = "var/uploads"
     groq_vision_model: str = "meta-llama/llama-4-scout-17b-16e-instruct"
 
+    storage_backend: str = "local"
+    storage_s3_endpoint: str = ""
+    storage_s3_bucket: str = ""
+    storage_s3_access_key_id: str = ""
+    storage_s3_secret_access_key: str = ""
+    storage_s3_region: str = "us-east-1"
+    backup_s3_endpoint: str = ""
+    backup_s3_bucket: str = ""
+    backup_s3_access_key_id: str = ""
+    backup_s3_secret_access_key: str = ""
+    backup_s3_region: str = "us-east-1"
+    backup_s3_sse: str = ""
+    backup_retention_days: int = 7
+
     @field_validator("llm_timeout_seconds", "tool_timeout_seconds", "agent_timeout_seconds")
     @classmethod
     def _positive_timeout(cls, value: float) -> float:
@@ -82,6 +96,7 @@ class Settings(BaseSettings):
         "auth_rate_limit",
         "auth_rate_window_seconds",
         "investigation_rate_limit",
+        "backup_retention_days",
     )
     @classmethod
     def _positive_int(cls, value: int) -> int:
@@ -124,8 +139,28 @@ class Settings(BaseSettings):
             raise ValueError("UPLOAD_DIR must not be empty.")
         return value
 
+    @field_validator("storage_backend")
+    @classmethod
+    def _storage_backend(cls, value: str) -> str:
+        if value not in {"local", "s3"}:
+            raise ValueError("STORAGE_BACKEND must be local or s3.")
+        return value
+
     @model_validator(mode="after")
     def _production_guard(self) -> "Settings":
+        if self.storage_backend == "s3" and not (
+            self.storage_s3_endpoint.strip()
+            and self.storage_s3_bucket.strip()
+            and self.storage_s3_access_key_id.strip()
+            and self.storage_s3_secret_access_key.strip()
+        ):
+            raise ValueError("STORAGE_BACKEND=s3 requires an endpoint, a bucket, and keys.")
+        if self.backup_s3_bucket.strip() and not (
+            self.backup_s3_endpoint.strip()
+            and self.backup_s3_access_key_id.strip()
+            and self.backup_s3_secret_access_key.strip()
+        ):
+            raise ValueError("BACKUP_S3_BUCKET requires an endpoint and keys.")
         if self.app_env != "production":
             return self
         problems: list[str] = []
@@ -139,6 +174,10 @@ class Settings(BaseSettings):
             problems.append("DATABASE_URL uses the Compose development password.")
         if self.llm_provider == "groq" and not self.groq_api_key.strip():
             problems.append("GROQ_API_KEY is required when LLM_PROVIDER=groq in production.")
+        if self.storage_backend == "s3" and self.storage_s3_endpoint.startswith("http://"):
+            problems.append("STORAGE_S3_ENDPOINT must use https in production.")
+        if self.backup_s3_bucket.strip() and self.backup_s3_endpoint.startswith("http://"):
+            problems.append("BACKUP_S3_ENDPOINT must use https in production.")
         if problems:
             raise ValueError(" ".join(problems))
         return self

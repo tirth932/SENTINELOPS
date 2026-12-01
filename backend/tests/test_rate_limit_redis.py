@@ -14,9 +14,27 @@ from app.rate_limit import enforce_limit
 
 
 def _client():
-    return redis.from_url(get_settings().redis_url, decode_responses=True, socket_connect_timeout=1)
+    return redis.from_url(
+        get_settings().redis_url,
+        decode_responses=True,
+        socket_connect_timeout=1,
+        socket_timeout=1,
+    )
 
 
+async def _close(client, *keys: str) -> None:
+    try:
+        if keys:
+            await client.delete(*keys)
+    except Exception:
+        pass
+    try:
+        await client.aclose()
+    except Exception:
+        pass
+
+
+@pytest.mark.integration
 async def test_the_first_increment_sets_a_ttl_on_real_redis():
     client = _client()
     key = f"rl:incident:test-{uuid.uuid4()}"
@@ -29,15 +47,11 @@ async def test_the_first_increment_sets_a_ttl_on_real_redis():
         await enforce_limit(client, key, 60, 60)
         assert int(await client.get(key)) == 2
         assert int(await client.ttl(key)) > 0
-    except Exception as exc:
-        if isinstance(exc, RateLimitError):
-            raise
-        pytest.skip(f"Redis is not reachable: {exc.__class__.__name__}")
     finally:
-        await client.delete(key)
-        await client.aclose()
+        await _close(client, key)
 
 
+@pytest.mark.integration
 async def test_a_key_without_ttl_receives_one_from_the_script():
     client = _client()
     key = f"rl:incident:bare-{uuid.uuid4()}"
@@ -48,15 +62,11 @@ async def test_a_key_without_ttl_receives_one_from_the_script():
         await enforce_limit(client, key, 60, 60)
         assert int(await client.get(key)) == 2
         assert int(await client.ttl(key)) > 0
-    except Exception as exc:
-        if isinstance(exc, RateLimitError):
-            raise
-        pytest.skip(f"Redis is not reachable: {exc.__class__.__name__}")
     finally:
-        await client.delete(key)
-        await client.aclose()
+        await _close(client, key)
 
 
+@pytest.mark.integration
 async def test_organizations_keep_separate_redis_windows():
     client = _client()
     left = f"rl:incident:org-{uuid.uuid4()}"
@@ -68,15 +78,11 @@ async def test_organizations_keep_separate_redis_windows():
             await enforce_limit(client, left, 1, 60)
         assert raised.value.retry_after >= 1
         await enforce_limit(client, right, 1, 60)
-    except Exception as exc:
-        if isinstance(exc, RateLimitError):
-            raise
-        pytest.skip(f"Redis is not reachable: {exc.__class__.__name__}")
     finally:
-        await client.delete(left, right)
-        await client.aclose()
+        await _close(client, left, right)
 
 
+@pytest.mark.integration
 async def test_an_expired_window_starts_again():
     client = _client()
     key = f"rl:incident:expired-{uuid.uuid4()}"
@@ -87,23 +93,15 @@ async def test_an_expired_window_starts_again():
         await enforce_limit(client, key, 1, 60)
         assert int(await client.get(key)) == 1
         assert int(await client.ttl(key)) > 0
-    except Exception as exc:
-        if isinstance(exc, RateLimitError):
-            raise
-        pytest.skip(f"Redis is not reachable: {exc.__class__.__name__}")
     finally:
-        await client.delete(key)
-        await client.aclose()
+        await _close(client, key)
 
 
+@pytest.mark.integration
 async def test_concurrent_increments_share_one_window():
     client = _client()
     key = f"rl:incident:concurrent-{uuid.uuid4()}"
-    try:
-        await client.ping()
-    except Exception as exc:
-        await client.aclose()
-        pytest.skip(f"Redis is not reachable: {exc.__class__.__name__}")
+    await client.ping()
 
     async def once() -> str:
         try:
@@ -118,8 +116,7 @@ async def test_concurrent_increments_share_one_window():
         assert results.count("limited") == 20
         assert int(await client.ttl(key)) > 0
     finally:
-        await client.delete(key)
-        await client.aclose()
+        await _close(client, key)
 
 
 async def test_a_closed_redis_port_uses_the_process_local_limit():

@@ -1,0 +1,21 @@
+{
+  "generated_at": "2026-12-01T06:55:16Z",
+  "environment": "local",
+  "cloud_performance": false,
+  "base_url": "http://127.0.0.1:8000",
+  "concurrency": 8,
+  "requested_seconds": 10.0,
+  "elapsed_seconds": 10.04,
+  "requests": 988,
+  "errors": 0,
+  "throughput_rps": 98.411,
+  "latency_ms": {
+    "p50": 74.143,
+    "p95": 161.882,
+    "p99": 317.544
+  },
+  "status_counts": {
+    "200": 988
+  },
+  "executed": true
+}

@@ -6,15 +6,20 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
 import uuid
+from pathlib import Path
 
 import asyncpg
+import pytest
 
 PORT_A = 8121
 PORT_B = 8122
+ROOT = Path(__file__).resolve().parents[1]
+pytestmark = pytest.mark.integration
 
 
 def _start(port: int, extra: dict | None = None) -> subprocess.Popen:
@@ -22,14 +27,15 @@ def _start(port: int, extra: dict | None = None) -> subprocess.Popen:
     env["SEED_DEMO"] = "false"
     if extra:
         env.update(extra)
-    log_path = f"/tmp/sentinelops-api-{port}.log"
+    log_dir = Path(tempfile.gettempdir())
+    log_path = log_dir / f"sentinelops-api-{port}.log"
     log_file = open(log_path, "w", encoding="utf-8")
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
         env=env,
         stdout=log_file,
         stderr=subprocess.STDOUT,
-        cwd="/app",
+        cwd=str(ROOT),
     )
     proc._log = log_file  # type: ignore[attr-defined]
     deadline = time.time() + 45

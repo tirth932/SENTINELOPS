@@ -1,0 +1,65 @@
+{
+  "method": "Distinctive-token overlap, verbatim spans, recomputed numbers, and causal-edge membership. Not semantic entailment. No model judge.",
+  "cases": [
+    {
+      "name": "unrelated",
+      "citation_id_valid": true,
+      "claim_support": false,
+      "outcome": "fail"
+    },
+    {
+      "name": "partial",
+      "citation_id_valid": true,
+      "claim_support": false,
+      "outcome": "fail"
+    },
+    {
+      "name": "contradictory",
+      "citation_id_valid": true,
+      "claim_support": false,
+      "outcome": "fail"
+    },
+    {
+      "name": "cross_service",
+      "citation_id_valid": true,
+      "claim_support": false,
+      "outcome": "fail"
+    },
+    {
+      "name": "temporally_inconsistent",
+      "citation_id_valid": true,
+      "claim_support": false,
+      "outcome": "fail"
+    },
+    {
+      "name": "duplicated",
+      "citation_id_valid": true,
+      "claim_support": false,
+      "outcome": "fail"
+    },
+    {
+      "name": "exaggerated_cause",
+      "citation_id_valid": true,
+      "claim_support": false,
+      "outcome": "fail"
+    },
+    {
+      "name": "recommendation_as_fact",
+      "citation_id_valid": true,
+      "claim_support": false,
+      "outcome": "fail"
+    }
+  ],
+  "citation_id_validity": {
+    "passed": 8,
+    "total": 8,
+    "method": "the cited id exists and the row has content"
+  },
+  "claim_support": {
+    "passed": 0,
+    "total": 8,
+    "method": "the sentence must fail because the real row does not support it"
+  },
+  "unsupported_material_claims": 8,
+  "expected_failures": 8
+}

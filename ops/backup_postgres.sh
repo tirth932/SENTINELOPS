@@ -19,6 +19,13 @@ chmod 600 "$target"
 sha256sum "$target" > "${target}.sha256"
 chmod 600 "${target}.sha256"
 
+if [ -n "${BACKUP_COPY_DIR:-}" ]; then
+  mkdir -p "$BACKUP_COPY_DIR"
+  chmod 700 "$BACKUP_COPY_DIR"
+  cp "$target" "${target}.sha256" "$BACKUP_COPY_DIR/"
+  chmod 600 "$BACKUP_COPY_DIR/$(basename "$target")" "$BACKUP_COPY_DIR/$(basename "${target}.sha256")"
+fi
+
 find "$BACKUP_DIR" -type f -name '*.dump' -mtime +"$RETENTION_DAYS" -print0 | while IFS= read -r -d '' old; do
   rm -f "$old" "${old}.sha256"
 done >/dev/null

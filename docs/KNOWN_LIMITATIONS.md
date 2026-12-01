@@ -24,10 +24,10 @@ These are properties of this build, not future wishes.
 - **A2A is a design boundary only.**
 - **No Neo4j.** Blast radius is a SQL recursive query.
 - **Local database password** `sentinel` is for Compose. It is not a production secret. `APP_ENV=production` refuses a URL that still uses it.
-- **Uploads are a host directory, not object storage.** Compose bind-mounts `./backend/var/uploads`. That survives an API container restart. An ephemeral container filesystem does not.
-- **Postgres backups are a second Compose volume.** `pgbackups` is not `pgdata`, and it is still the same host unless `BACKUP_DIR` is mounted elsewhere. Redis is not backed up and has no volume in Compose.
-- **`0002` downgrade is not a full reverse.** It drops tables added in that revision and does not undo the column changes. Tested downgrades are `0005` to `0004` and `0004` to `0003`.
-- **The API image installs dev tools and runs as root.** Compose runs pytest in that image.
-- **Nothing deploys to production by itself.** The release workflow only builds an image.
+- **Uploads default to a host directory.** `STORAGE_BACKEND=local` is the default. `STORAGE_BACKEND=s3` uses the same key rules and does not move files that are already on disk. Default Compose uses the named `uploads` volume. The dev Compose file bind-mounts `./backend/var/uploads`.
+- **Postgres backups are a directory copy unless `BACKUP_S3_BUCKET` is set.** `pgbackups` is not `pgdata`, and it is still the same host. The S3 client can upload a checksummed dump. The Compose `backup-s3` profile is MinIO on this machine. An empty bucket setting keeps the directory copy. Redis AOF is `redisdata`. Deleting that volume drops queued jobs and counters. It is not a backup of investigations.
+- **The runtime image does not include pytest.** Tests run on the host virtualenv, or in the `dev` image via `docker-compose.dev.yml`. The server process runs as the `sentinel` user. The entrypoint is root only long enough to prepare the upload directory.
+- **`0002` downgrade is not a full reverse.** It drops tables added in that revision and does not undo the column changes. Tested downgrades are `0005` to `0004` and `0004` to `0003`. An image rollback does not undo a migration that already committed.
+- **Nothing deploys to production by itself.** The release workflow can push an image to GHCR and does not deploy. A pull request cannot start it. GitHub Actions has not been executed from this workstation.
 - **MCP approval check** looks for `approval_requests.status = 'approve'` (the decision string).
 - **Playwright visual snapshots** are not stored in git. Overflow and role-based checks are.

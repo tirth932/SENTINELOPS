@@ -1,0 +1,20 @@
+{
+  "command": "pnpm exec playwright test --project=chromium-desktop --project=chromium-mobile --project=firefox-desktop --project=webkit-desktop --reporter=line --reporter=json",
+  "working_directory": "frontend",
+  "browsers_path": "C:\\Users\\Nichetech\\AppData\\Local\\Temp\\cursor-sandbox-cache\\4fb536a72dcd4236e6cf2dd0d26cd6f7\\playwright",
+  "started_at": "2026-12-01T05:42:51.423Z",
+  "duration_ms": 180959,
+  "exit_code": 0,
+  "expected": 40,
+  "unexpected": 0,
+  "skipped": 0,
+  "flaky": 0,
+  "projects": {
+    "chromium-desktop": {"passed": 10, "failed": 0},
+    "chromium-mobile": {"passed": 10, "failed": 0},
+    "firefox-desktop": {"passed": 10, "failed": 0},
+    "webkit-desktop": {"passed": 10, "failed": 0}
+  },
+  "webkit_signin_cause": "The WebKit trace for the failing sign-in had no POST /api/v1/auth/login. locator.fill left the controlled email input empty, so the form was invalid and the browser blocked submit. Typing the email produced a 200 login with two Set-Cookie headers, so_session and so_csrf.",
+  "logout_destination": "The account menu Log out action navigates to /. A following GET /dashboard redirects to /login."
+}

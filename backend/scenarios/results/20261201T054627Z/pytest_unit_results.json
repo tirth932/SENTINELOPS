@@ -1,0 +1,9 @@
+{
+  "command": "python -m ruff check app tests scenarios && python -m mypy app && python -m pytest -q --tb=line -m \"not integration and not live\"",
+  "working_directory": "backend",
+  "ruff": {"scope": "app tests scenarios", "result": "All checks passed!", "exit_code": 0},
+  "mypy": {"scope": "app", "result": "Success: no issues found in 65 source files", "exit_code": 0},
+  "pytest": {"passed": 134, "deselected": 14, "failed": 0, "skipped": 0, "seconds": 18.99, "exit_code": 0},
+  "opens_host_postgres": false,
+  "opens_tmp_or_app": false
+}

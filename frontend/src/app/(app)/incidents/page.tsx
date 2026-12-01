@@ -94,11 +94,11 @@ function IncidentsBody() {
           </FilterChip>
         ))}
       </div>
-      {query.isLoading ? <Skeleton className="h-40" /> : null}
+      {query.isLoading ? <div role="status" aria-label="Loading investigations"><Skeleton className="h-40" /></div> : null}
       {query.isError ? <ErrorState message="Could not load incidents" onRetry={() => void query.refetch()} /> : null}
       {query.data && query.data.items.length === 0 ? <EmptyState title="No incidents match" body="No incidents match these filters." /> : null}
       <div className="overflow-x-auto rounded-2xl border border-border bg-card/70">
-        <table className="w-full min-w-[640px] text-left text-sm">
+        <table aria-label="Investigation list" className="w-full min-w-[640px] text-left text-sm">
           <thead className="text-xs uppercase tracking-wide text-muted">
             <tr>
               <SortHeader label="ID" onClick={() => toggleSort("public_id")} />

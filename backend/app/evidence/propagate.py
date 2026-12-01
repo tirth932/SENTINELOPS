@@ -115,6 +115,42 @@ def build_chain(signals: list[dict]) -> tuple[list[dict], list[dict]]:
                 alternative="The errors may have another source that the deploy did not introduce.",
             )
         )
+    slow = _earliest(signals, {"slow_query"})
+    queue = _earliest(signals, {"queue"})
+    if upstream is not None and queue is not None:
+        gap = _delta(upstream, queue)
+    else:
+        gap = None
+    if upstream is not None and queue is not None and gap is not None and gap > 0:
+        edges.append(
+            _edge(
+                "triggers",
+                "upstream_timeout",
+                "queue_backlog",
+                upstream,
+                queue,
+                gap,
+                "The dependency timeout precedes the queue growth. The backlog is a later symptom, not a second root cause.",
+                alternative="The queue may be slow for a reason that is not this timeout.",
+            )
+        )
+    if slow is not None and queue is not None:
+        gap = _delta(slow, queue)
+    else:
+        gap = None
+    if slow is not None and queue is not None and gap is not None and gap > 0:
+        edges.append(
+            _edge(
+                "triggers",
+                "slow_query",
+                "queue_backlog",
+                slow,
+                queue,
+                gap,
+                "A slow statement precedes the queue growth. The backlog is a later symptom.",
+                alternative="The queue may be deep because consumers are missing, not because this statement is slow.",
+            )
+        )
     edges.extend(_call_edges(signals))
     return _without_cycles(edges)
 
@@ -155,8 +191,21 @@ def read_timeline(items: list[dict], signals: list[dict], chain: list[dict]) -> 
             f"{edge['to_category'].replace('_', ' ')} began about {int(edge['gap_seconds'])} seconds after "
             f"{edge['from_category'].replace('_', ' ')}. This is a temporal relationship, not automatically causation."
         )
-    if any(signal["kind"] == "recovered" for signal in signals):
+    recovered = [signal for signal in signals if signal["kind"] == "recovered" and aware(signal.get("timestamp") or "")]
+    if recovered:
         notes.append("A later line reports recovery. Recovery is not a cause.")
+        first = min(recovered, key=_sort_time)
+        start = aware(str(first.get("timestamp") or ""))
+        later = [
+            signal
+            for signal in signals
+            if signal["kind"] in {"error", "network", "redis_down", "dns_failure", "tcp_connect", "tls_expired", "oom"}
+            and (moment := aware(str(signal.get("timestamp") or ""))) is not None
+            and start is not None
+            and moment > start
+        ]
+        if later:
+            notes.append("An error is cited after the recovery line, so recovery was not complete.")
     failed_hosts = _hosts(signals, {"error", "network", "disk_full", "redis_down"})
     healthy_hosts = _hosts(signals, {"healthy"})
     only_healthy = healthy_hosts - failed_hosts

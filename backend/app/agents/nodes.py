@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
 import time
 from typing import Any
 
@@ -27,6 +29,7 @@ from app.agents.reasoning import (
 from app.agents.report import accept_narrative, build_report, scrub
 from app.config import get_settings
 from app.evidence.engine import analyze_evidence, augment_plan, specialist_summary, understand
+from app.logging import stage
 from app.memory.policy import plan_memory_writes
 from app.retrieval.graph import blast_radius
 from app.retrieval.search import hybrid_rank
@@ -611,7 +614,12 @@ async def deployment_investigator(state: dict, config: dict) -> dict:
     return delta
 
 
+@stage("correlate")
 async def correlate(state: dict, config: dict) -> dict:
+    configurable = (config or {}).get("configurable") or {}
+    hold = float(os.environ.get("SENTINELOPS_CHECKPOINT_HOLD_SECONDS") or 0)
+    if hold > 0 and not configurable.get("resuming"):
+        await asyncio.sleep(hold)
     if state.get("mode") == "real":
         evidence = _dedupe(state.get("evidence") or [])
         try:
@@ -714,6 +722,7 @@ async def correlate(state: dict, config: dict) -> dict:
     }
 
 
+@stage("verify")
 async def verifier(state: dict, config: dict) -> dict:
     del config
     evidence = _dedupe(state.get("evidence") or [])
@@ -751,8 +760,20 @@ async def verifier(state: dict, config: dict) -> dict:
                 if finding.get("agent") == "document_analyst" and finding.get("reading"):
                     reading = str(finding["reading"])
                     break
-            result = verify_real(evidence, rounds_completed=rounds_completed, reading=reading)
-            hypotheses = [result["hypothesis"]] if result.get("hypothesis") else []
+            if reading:
+                result = verify_real(evidence, rounds_completed=rounds_completed, reading=reading)
+                hypotheses = [result["hypothesis"]] if result.get("hypothesis") else []
+            else:
+                result = {
+                    "decision": "insufficient",
+                    "underlying": "insufficient",
+                    "category": None,
+                    "remediation_appropriate": False,
+                    "hypothesis": {},
+                    "claims": [],
+                    "rounds_completed": rounds_completed + 1,
+                }
+                hypotheses = []
     else:
         hypotheses = build_hypotheses(evidence)
         result = verify(
@@ -975,6 +996,7 @@ async def recovery(state: dict, config: dict) -> dict:
     }
 
 
+@stage("report")
 async def reporter(state: dict, config: dict) -> dict:
     del config
     report = build_report(state)

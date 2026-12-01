@@ -1,4 +1,4 @@
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const API = process.env.API_INTERNAL_URL ?? "http://localhost:8000";
 
@@ -7,6 +7,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const incoming = new URL(request.url);
   const target = `${API}/api/v1/${path.join("/")}${incoming.search}`;
   const headers = new Headers();
+  const requestId = request.headers.get("x-request-id") || crypto.randomUUID().replaceAll("-", "");
+  const correlationId = request.headers.get("x-correlation-id") || requestId;
+  headers.set("x-request-id", requestId);
+  headers.set("x-correlation-id", correlationId);
   const cookie = request.headers.get("cookie");
   if (cookie) headers.set("cookie", cookie);
   const csrf = request.headers.get("x-csrf-token");
@@ -21,13 +25,17 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
     redirect: "manual",
     cache: "no-store",
   });
-  const outgoing = new Headers();
+  const outbound = new Headers();
   const type = response.headers.get("content-type");
-  if (type) outgoing.set("content-type", type);
-  for (const cookieValue of response.headers.getSetCookie()) {
-    outgoing.append("set-cookie", cookieValue);
+  if (type) outbound.set("content-type", type);
+  const outgoing = new NextResponse(response.body, { status: response.status, headers: outbound });
+  outgoing.headers.set("x-request-id", response.headers.get("x-request-id") || requestId);
+  outgoing.headers.set("x-correlation-id", response.headers.get("x-correlation-id") || correlationId);
+  const cookies = response.headers.getSetCookie();
+  for (const cookieValue of cookies) {
+    outgoing.headers.append("set-cookie", cookieValue);
   }
-  return new Response(response.body, { status: response.status, headers: outgoing });
+  return outgoing;
 }
 
 export const GET = proxy;

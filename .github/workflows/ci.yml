@@ -1,8 +1,16 @@
 name: ci
 
+# Pull requests and branch pushes run tests. They do not deploy.
 on:
   push:
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   backend:
@@ -18,15 +26,18 @@ jobs:
       - name: Install
         run: pip install -e ".[dev]"
       - name: Ruff
-        run: ruff check app tests
+        run: ruff check app tests scenarios
       - name: Mypy
         run: mypy app
       - name: Pytest
-        run: pytest -q --tb=line
+        run: pytest -q --tb=line -m "not integration and not live"
       - name: Upgrade pip
         run: python -m pip install --upgrade "pip>=26.2"
       - name: pip-audit
         run: pip-audit
+      - name: Secret scan
+        working-directory: ${{ github.workspace }}
+        run: python ops/scan_secrets.py
 
   migrations:
     runs-on: ubuntu-latest
@@ -42,6 +53,17 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U sentinel -d sentinelops"
           --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+      redis:
+        image: bitnami/redis:7.4
+        env:
+          REDIS_PASSWORD: sentinelops-dev
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli -a sentinelops-dev --no-auth-warning ping"
+          --health-interval 10s
           --health-timeout 5s
           --health-retries 20
     defaults:
@@ -60,8 +82,10 @@ jobs:
       - name: Migration and storage tests
         env:
           DATABASE_URL: postgresql+asyncpg://sentinel:sentinel@localhost:5432/sentinelops
+          REDIS_URL: redis://:sentinelops-dev@localhost:6379/0
           APP_ENV: development
           SECRET_KEY: ci-only-not-a-production-secret
+          LLM_PROVIDER: deterministic
         run: pytest -q --tb=line -m integration
       - name: Backup and restore
         working-directory: .
@@ -104,7 +128,50 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build backend image
-        run: docker build -t sentinelops-api:0.1.0 --build-arg GIT_SHA=${{ github.sha }} backend
+        run: docker build --target runtime -t sentinelops-api:0.1.0 --build-arg GIT_SHA=${{ github.sha }} backend
+      - name: Compose config
+        run: docker compose -f docker-compose.yml config >/dev/null
+      - name: Runtime user
+        run: |
+          uid="$(docker run --rm sentinelops-api:0.1.0 python -c 'import os; print(os.getuid())')"
+          test "$uid" = "10001"
+      - name: Health on an isolated network
+        run: |
+          docker network create sentinelops-ci
+          docker run -d --name sentinelops-ci-pg --network sentinelops-ci \
+            -e POSTGRES_USER=sentinel -e POSTGRES_PASSWORD=sentinel -e POSTGRES_DB=sentinelops \
+            pgvector/pgvector:pg16
+          docker run -d --name sentinelops-ci-redis --network sentinelops-ci \
+            redis:7-alpine redis-server --appendonly no --requirepass sentinelops-dev
+          for i in $(seq 1 30); do
+            if docker exec sentinelops-ci-pg pg_isready -U sentinel -d sentinelops; then
+              break
+            fi
+            sleep 2
+          done
+          docker run -d --name sentinelops-ci-api --network sentinelops-ci \
+            -e APP_ENV=development \
+            -e SECRET_KEY=ci-only-not-a-production-secret \
+            -e DATABASE_URL=postgresql+asyncpg://sentinel:sentinel@sentinelops-ci-pg:5432/sentinelops \
+            -e REDIS_URL=redis://:sentinelops-dev@sentinelops-ci-redis:6379/0 \
+            -e LLM_PROVIDER=deterministic \
+            -e SEED_DEMO=false \
+            -e COOKIE_SECURE=false \
+            sentinelops-api:0.1.0
+          for i in $(seq 1 40); do
+            if docker exec sentinelops-ci-api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health')"; then
+              docker exec sentinelops-ci-api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready')"
+              exit 0
+            fi
+            sleep 3
+          done
+          docker logs sentinelops-ci-api
+          exit 1
+      - name: Image vulnerability scan
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.58.1 image --severity CRITICAL --ignore-unfixed --exit-code 1 \
+            sentinelops-api:0.1.0
 
   e2e:
     runs-on: ubuntu-latest
@@ -114,6 +181,9 @@ jobs:
       - name: Backend environment file
         run: cp backend/.env.example backend/.env
       - name: Compose
+        env:
+          LLM_PROVIDER: deterministic
+          REDIS_PASSWORD: sentinelops-dev
         run: docker compose up -d --build
       - name: Wait for API
         run: |
@@ -136,4 +206,28 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
-          pnpm exec playwright test --project=chromium-desktop --project=chromium-mobile
+          extra=""
+          if pnpm exec playwright install --with-deps firefox webkit; then
+            extra="--project=firefox-desktop --project=webkit-desktop"
+          else
+            echo "Firefox or WebKit dependencies were not installed. Chromium projects still run."
+          fi
+          pnpm exec playwright test --project=chromium-desktop --project=chromium-mobile $extra
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Scenario smoke
+        working-directory: backend
+        run: |
+          pip install -e ".[dev]"
+          python -m scenarios --api http://localhost:8000 pool-exhaustion
+          python -m scenarios --api http://localhost:8000 redis-outage
+      - name: Redis restart
+        run: bash ops/test_redis_restart.sh
+      - name: Worker SIGTERM
+        env:
+          SENTINELOPS_WORKER_HOLD_SECONDS: "8"
+          LLM_PROVIDER: deterministic
+        run: |
+          docker compose up -d --force-recreate --no-deps worker
+          bash ops/test_worker_sigterm.sh

@@ -158,6 +158,7 @@ export type IncidentDetail = {
   report: {
     title?: string;
     summary?: string;
+    report_note?: string;
     root_cause?: { status?: string; category?: string | null; statement?: string };
     claims?: { text: string; evidence_ids: string[]; classification?: string }[];
     remediation?: {

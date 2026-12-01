@@ -44,7 +44,46 @@ OpenTelemetry instruments FastAPI only when `OTEL_ENABLED=true`. Langfuse is use
 - `GET /api/v1/health` — process is up. Returns `version`, `git_sha`, and `environment`. `git_sha` is empty unless the image was built with `--build-arg GIT_SHA`.
 - `GET /api/v1/ready` — database, Redis, and the upload directory answer. HTTP 503 when any of them does not.
 
-Production startup refuses a development `SECRET_KEY`, `COOKIE_SECURE=false`, `SEED_DEMO=true`, the Compose database password, and `LLM_PROVIDER=groq` with an empty key. See `docs/OPERATIONS.md` for backups, worker states, and the release workflow. That workflow builds an image and does not deploy.
+Production startup refuses a development `SECRET_KEY`, `COOKIE_SECURE=false`, `SEED_DEMO=true`, the Compose database password, and `LLM_PROVIDER=groq` with an empty key. It also refuses an `http://` object-storage or backup endpoint. See `docs/OPERATIONS.md`, `docs/DISASTER_RECOVERY.md`, and `docs/INCIDENT_RESPONSE.md`.
+
+## Environments
+
+Use a different secret, database, Redis, upload location, and provider key for each environment. Do not point staging at the production database.
+
+| Environment | APP_ENV | COOKIE_SECURE | SEED_DEMO | Data |
+| --- | --- | --- | --- | --- |
+| Development | development | false on local HTTP | true is allowed | Compose volumes on the workstation |
+| CI | development | false | false in the image health job | Job-local Postgres and Redis. Ports are on the runner, not a public host |
+| Staging | production | true | false | A database, Redis, and bucket that are not production |
+| Production | production | true | false | The operator's database, Redis, and bucket |
+
+The frontend stays on Vercel, or any Next.js host, with `API_INTERNAL_URL` set to that environment's API. The API and the ARQ worker are long-running processes. Do not put the worker on a serverless function.
+
+There is no staging host configured in this repository. Building images and writing this file does not deploy one.
+
+## Release
+
+`.github/workflows/release.yml` is manual. It tags `ghcr.io/<owner>/sentinelops-api` with the git SHA and `0.1.0`, then pushes. It does not deploy, and a pull request cannot start it.
+
+```bash
+docker build --target runtime -t sentinelops-api:0.1.0 --build-arg GIT_SHA="$(git rev-parse HEAD)" backend
+```
+
+## Rollback
+
+Run the previous image tag if the new process fails its health check before a migration commits. If Alembic already ran, the previous image may not match the schema. Restore the pre-migration dump into a new database, or add a forward migration. Do not expect an image rollback to undo the database.
+
+## Staging commands when a host exists
+
+These commands were not run here. They need a registry login, a Postgres 16 service with pgvector, Redis, and a place for uploads.
+
+```bash
+docker compose -f docker-compose.yml up -d postgres redis api worker
+curl -fsS https://<staging-api>/api/v1/health
+curl -fsS https://<staging-api>/api/v1/ready
+```
+
+Then sign in with a staging user, upload a synthetic log, start an investigation, ask a follow-up, and restart the worker. Do not use customer data.
 
 ## Release checklist
 

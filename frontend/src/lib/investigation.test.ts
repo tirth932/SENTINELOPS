@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chainLabel, evidenceDeltaText, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "./investigation";
+import { attachmentStatusLabel, chainLabel, evidenceDeltaText, fileCountText, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "./investigation";
 
 describe("runOutcomeLabel", () => {
   it("distinguishes a run that has not finished from a historical report", () => {
@@ -77,5 +77,9 @@ describe("evidence history text", () => {
     expect(processingText(null)).toBe("");
     expect(processingText({ lines_not_examined: 0, processing_status: "complete" })).toBe("");
     expect(processingText({ source_lines: 100001, lines_examined: 100000, lines_not_examined: 1 })).toContain("1 lines were not examined");
+    expect(attachmentStatusLabel("processing")).toBe("Extracting");
+    expect(fileCountText([{ status: "ready" }, { status: "failed" }, { status: "uploaded" }])).toBe(
+      "3 received, 1 processed, 1 failed, 1 still extracting.",
+    );
   });
 });

@@ -1,0 +1,15 @@
+{
+  "run_id": "20261201T064533Z",
+  "baseline_directory": "backend/scenarios/results/20261201T054627Z",
+  "preserved": true,
+  "live_http_scenarios": {"passed": 23, "failed": 0},
+  "transforms": {"passed": 15, "failed": 0},
+  "citation_ids": {"passed": 79, "total": 79},
+  "claim_support": {"passed": 79, "total": 79, "method": "token overlap, verbatim span, recomputed number, or causal-edge membership"},
+  "unsupported_material_claims": 0,
+  "adversarial_citation_fixture": {"citation_id_validity": "8/8", "claim_support": "0/8", "unsupported_material_claims": 8, "expected_failures": 8},
+  "unit_pytest": {"passed": 146, "deselected": 14, "command": "pytest -m \"not integration and not live\""},
+  "integration_pytest": {"passed": 14, "deselected": 146, "skipped": 0},
+  "checkpoint_resume": "pass",
+  "note": "Unit count is 146 because 9.0 added tests. The 8.2 unit count was 134. Integration stayed at 14 passed."
+}

@@ -1,0 +1,26 @@
+{
+  "same_host_copy": {
+    "outcome": "pass",
+    "sha256": "fc01e34d39393fd08e97f00beea7761739dac99c303282dd2978172288ff3c38",
+    "copy_seconds": 3,
+    "restore_seconds": 5,
+    "public_tables": {"source": 41, "restore": 41},
+    "agent_runs": {"source": 191, "restore": 191},
+    "source_database": "sentinelops",
+    "restore_database": "sentinelops_restore",
+    "source_left_in_place": true,
+    "separate_disk": false,
+    "remote_storage": false,
+    "destination": "another directory on the same host"
+  },
+  "s3_protocol_unit_test": "passed. A failed second upload left the previous object in place. A bad checksum was not written to the destination.",
+  "minio": {
+    "started": false,
+    "port": "127.0.0.1:9010",
+    "blocker": "environmental",
+    "reason": "docker.io/minio/minio returned pull access denied. quay.io/minio/minio returned 401. Port 9000 was already used by another local project, so the profile binds 9010.",
+    "same_host": true,
+    "independent_site": false,
+    "off_host_executed": false
+  }
+}

@@ -15,21 +15,27 @@ services:
 
   redis:
     image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:-sentinelops-dev}"]
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-sentinelops-dev}
+    volumes:
+      - redisdata:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" ping | grep PONG"]
       interval: 5s
       timeout: 3s
       retries: 20
 
   api:
-    build: ./backend
+    build:
+      context: ./backend
+      target: runtime
     env_file:
       - ./backend/.env
     environment:
       DATABASE_URL: postgresql+asyncpg://sentinel:sentinel@postgres:5432/sentinelops
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:-sentinelops-dev}@redis:6379/0
       LLM_PROVIDER: ${LLM_PROVIDER:-deterministic}
-      PYTHONPATH: /app
       UPLOAD_DIR: /data/uploads
     ports:
       - "8000:8000"
@@ -40,11 +46,10 @@ services:
       retries: 30
       start_period: 25s
     volumes:
-      - ./backend/app:/app/app
-      - ./backend/tests:/app/tests
-      - ./backend/alembic:/app/alembic
-      - ./backend/alembic.ini:/app/alembic.ini
-      - ./backend/var/uploads:/data/uploads
+      - uploads:/data/uploads
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
     depends_on:
       postgres:
         condition: service_healthy
@@ -52,19 +57,24 @@ services:
         condition: service_healthy
 
   worker:
-    build: ./backend
+    build:
+      context: ./backend
+      target: runtime
     env_file:
       - ./backend/.env
     environment:
       DATABASE_URL: postgresql+asyncpg://sentinel:sentinel@postgres:5432/sentinelops
-      REDIS_URL: redis://redis:6379/0
+      REDIS_URL: redis://:${REDIS_PASSWORD:-sentinelops-dev}@redis:6379/0
       LLM_PROVIDER: ${LLM_PROVIDER:-deterministic}
-      PYTHONPATH: /app
       UPLOAD_DIR: /data/uploads
-    command: arq app.worker.WorkerSettings
+      SENTINELOPS_WORKER_HOLD_SECONDS: ${SENTINELOPS_WORKER_HOLD_SECONDS:-0}
+      SENTINELOPS_CHECKPOINT_HOLD_SECONDS: ${SENTINELOPS_CHECKPOINT_HOLD_SECONDS:-0}
+    command: ["arq", "app.worker.WorkerSettings"]
     volumes:
-      - ./backend/app:/app/app
-      - ./backend/var/uploads:/data/uploads
+      - uploads:/data/uploads
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
     depends_on:
       api:
         condition: service_healthy
@@ -74,17 +84,19 @@ services:
         condition: service_healthy
 
   mcp:
-    build: ./backend
+    build:
+      context: ./backend
+      target: runtime
     env_file:
       - ./backend/.env
     environment:
       DATABASE_URL: postgresql+asyncpg://sentinel:sentinel@postgres:5432/sentinelops
-      PYTHONPATH: /app
-    command: python -m app.mcp_server
+    command: ["python", "-m", "app.mcp_server"]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
     ports:
       - "127.0.0.1:8001:8001"
-    volumes:
-      - ./backend/app:/app/app
     depends_on:
       - api
 
@@ -109,6 +121,26 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    profiles: ["backup-s3"]
+    command: ["server", "/data"]
+    environment:
+      MINIO_ROOT_USER: sentinelops
+      MINIO_ROOT_PASSWORD: sentinelops-dev-minio
+    ports:
+      - "127.0.0.1:9010:9000"
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
 volumes:
   pgdata:
   pgbackups:
+  redisdata:
+  uploads:
+  miniodata:

@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +20,7 @@ from app.errors import AppError, ConflictError, NotFoundError, UnavailableError
 from app.evaluation.execute import run_scenario, score
 from app.evaluation.expectations import EXPECTATIONS
 from app.logging import request_id_var
+from app.metrics import render
 from app.models import (
     AgentRun,
     AgentTask,
@@ -54,6 +55,7 @@ from app.security import hash_password, hash_token, new_csrf, new_token, verify_
 from app.seed import provision_org
 from app.services.runs import append_event, telemetry_store
 from app.simulator.worlds import SCENARIOS
+from app.trace import current_traceparent
 
 router = APIRouter(prefix="/api/v1")
 
@@ -167,12 +169,13 @@ async def _enqueue(request: Request, name: str, *args: object) -> None:
     if pool is None:
         raise UnavailableError("The job queue is unavailable.")
     request_id = request_id_var.get()
+    traceparent = current_traceparent()
     job_id = _job_id(name, args)
     try:
         if job_id is None:
-            job = await pool.enqueue_job(name, *args, request_id)
+            job = await pool.enqueue_job(name, *args, request_id, traceparent)
         else:
-            job = await pool.enqueue_job(name, *args, request_id, _job_id=job_id)
+            job = await pool.enqueue_job(name, *args, request_id, traceparent, _job_id=job_id)
     except Exception as exc:  # noqa: BLE001
         raise UnavailableError("Could not enqueue the job.") from exc
     if job is None and job_id is None:
@@ -186,18 +189,22 @@ async def health() -> dict:
         "status": "ok",
         "service": "sentinelops-api",
         "version": settings.app_version,
-        "git_sha": settings.git_sha,
+        "git_sha": settings.git_sha.strip() or "unknown",
         "environment": settings.app_env,
     }
 
 
 @router.get("/ready")
 async def ready(request: Request, session: AsyncSession = Depends(get_db)):
-    from app.storage import directory_writable
-
     database = True
     redis_ok = True
-    storage_ok = directory_writable(get_settings().upload_dir)
+    storage_ok = False
+    try:
+        from app.storage import storage_available
+
+        storage_ok = storage_available()
+    except Exception:
+        storage_ok = False
     try:
         await session.execute(text("SELECT 1"))
     except Exception:
@@ -213,8 +220,6 @@ async def ready(request: Request, session: AsyncSession = Depends(get_db)):
         except Exception:
             redis_ok = False
     status = 200 if database and redis_ok and storage_ok else 503
-    from fastapi.responses import JSONResponse
-
     return JSONResponse(
         {
             "status": "ready" if status == 200 else "degraded",
@@ -225,6 +230,85 @@ async def ready(request: Request, session: AsyncSession = Depends(get_db)):
         },
         status_code=status,
     )
+
+
+def diagnostic_document(payload: dict) -> dict:
+    """Allow-list. DSNs, keys, and cookies cannot be added by a caller that passes extra keys."""
+
+    allowed = {
+        "status",
+        "version",
+        "git_sha",
+        "environment",
+        "migration_revision",
+        "database",
+        "redis",
+        "storage",
+        "storage_backend",
+        "llm_provider",
+        "live_llm_configured",
+        "worker_heartbeat",
+    }
+    return {key: payload[key] for key in allowed}
+
+
+@router.get("/metrics")
+async def metrics() -> PlainTextResponse:
+    return PlainTextResponse(render(), media_type="text/plain; version=0.0.4")
+
+
+@router.get("/diagnostics")
+async def diagnostics(
+    request: Request,
+    principal: Principal = Depends(get_principal),
+    session: AsyncSession = Depends(get_db),
+):
+    del principal
+    database = True
+    redis_ok = True
+    try:
+        await session.execute(text("SELECT 1"))
+    except Exception:
+        database = False
+    revision = None
+    try:
+        revision = (await session.execute(text("SELECT version_num FROM alembic_version"))).scalar()
+    except Exception:
+        revision = None
+    redis = getattr(request.app.state, "redis", None)
+    if redis is None:
+        redis_ok = False
+        worker = False
+    else:
+        try:
+            await redis.ping()
+        except Exception:
+            redis_ok = False
+        try:
+            worker = bool(await redis.exists("so:m:worker_heartbeat"))
+        except Exception:
+            worker = False
+    from app.storage import storage_available
+
+    settings = get_settings()
+    storage_ok = storage_available()
+    body = diagnostic_document(
+        {
+            "status": "ready" if database and redis_ok and storage_ok else "degraded",
+            "version": settings.app_version,
+            "git_sha": settings.git_sha.strip() or "unknown",
+            "environment": settings.app_env,
+            "migration_revision": revision,
+            "database": database,
+            "redis": redis_ok,
+            "storage": storage_ok,
+            "storage_backend": settings.storage_backend,
+            "llm_provider": settings.llm_provider,
+            "live_llm_configured": settings.live_llm_configured,
+            "worker_heartbeat": worker,
+        }
+    )
+    return body
 
 
 @router.post("/auth/register", status_code=201)
@@ -784,6 +868,34 @@ class FollowUpIn(BaseModel):
     answer: str = Field(min_length=2, max_length=4000)
 
 
+@router.post("/uploads/check")
+async def check_upload(
+    file: UploadFile = File(...),
+    principal: Principal = Depends(require_csrf),
+):
+    """Sniff one file. This writes nothing and enqueues nothing."""
+
+    del principal
+    from app.files.validate import describe_upload, read_upload
+
+    data = await read_upload(file)
+    return describe_upload(file.filename or "upload", data, file.content_type)
+
+
+@router.delete("/incidents/{incident_id}", status_code=204)
+async def discard_incident(
+    incident_id: uuid.UUID,
+    principal: Principal = Depends(require_csrf),
+    session: AsyncSession = Depends(get_db),
+):
+    incident = await _incident_or_404(session, principal, incident_id)
+    from app.services.uploads import discard_unstarted_incident
+
+    await discard_unstarted_incident(session, incident)
+    await session.commit()
+    return Response(status_code=204)
+
+
 @router.post("/incidents/{incident_id}/attachments", status_code=201)
 async def upload_attachment(
     incident_id: uuid.UUID,
@@ -794,7 +906,9 @@ async def upload_attachment(
 ):
     await _limit_investigation(request, principal)
     incident = await _incident_or_404(session, principal, incident_id)
-    data = await file.read()
+    from app.files.validate import read_upload
+
+    data = await read_upload(file)
     from app.services.uploads import store_upload
 
     attachment = await store_upload(

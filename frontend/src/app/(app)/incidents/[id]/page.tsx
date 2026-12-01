@@ -14,7 +14,7 @@ import { publishAlerts, readSeen, rememberSeen } from "@/lib/alerts";
 import { causeCopy, explainFinding, humanize, lookupEvent, lookupStatus, lookupTool, relativeTime, riskLabel, tabIntros, tidyRecord } from "@/lib/copy";
 import { alertsForEvents, deriveFlowState } from "@/lib/copy/flow";
 import type { IncidentDetail, Recommendation } from "@/lib/types";
-import { chainLabel, evidenceDeltaText, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "@/lib/investigation";
+import { attachmentStatusLabel, chainLabel, evidenceDeltaText, fileCountText, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "@/lib/investigation";
 import { severityClass } from "@/lib/utils";
 
 function waitMessage(error: Error): string {
@@ -41,7 +41,9 @@ export default function IncidentPage() {
     queryFn: () => api<IncidentDetail>(`/incidents/${params.id}`),
     refetchInterval: (current) => {
       const status = current.state.data?.run?.status;
-      return status === "queued" || status === "running" || status === "awaiting_approval" || status === "awaiting_input" ? 2000 : false;
+      const attachments = current.state.data?.attachments ?? [];
+      const extracting = attachments.some((item) => item.status === "uploaded" || item.status === "processing");
+      return extracting || status === "queued" || status === "running" || status === "awaiting_approval" || status === "awaiting_input" ? 2000 : false;
     },
   });
 
@@ -156,7 +158,8 @@ export default function IncidentPage() {
   const running = data.run?.status === "running" || data.run?.status === "queued";
   const flow = deriveFlowState(data.events, data.run?.status ?? null);
   const status = lookupStatus(data.run?.status || data.incident.status);
-  const finished = ["completed", "resolved", "failed", "escalated"].includes(data.run?.status || data.incident.status);
+  const finished = ["completed", "resolved", "failed", "escalated", "partially_completed", "cancelled"].includes(data.run?.status || data.incident.status);
+  const historical = data.report_status === "historical";
   const tab = tabChoice ?? (data.follow_up?.status === "pending" || finished ? "follow-up" : "overview");
   const liveMode = !data.run ? "idle" : pending ? "paused" : running ? stream : "finished";
   const cause = data.report.root_cause;
@@ -179,6 +182,7 @@ export default function IncidentPage() {
               <Badge className={severityClass(data.incident.severity)}>{data.incident.severity}</Badge>
               <StatusPill tone={status.tone} live={running || pending}>{status.label}</StatusPill>
               <span className="text-xs text-muted">{runOutcomeLabel(data.run?.status ?? data.incident.status, data.report_status)}</span>
+              {historical ? <Badge>Historical report</Badge> : null}
               {simulated ? <Badge>Simulated</Badge> : <Badge>Real evidence</Badge>}
               {pending ? <StatusPill tone="approval" live>Approval needed</StatusPill> : null}
             </div>
@@ -187,6 +191,12 @@ export default function IncidentPage() {
             Investigate
           </Button>
         </div>
+        {historical ? (
+          <Card>
+            <p className="text-sm">{data.report.report_note || "This report is from an earlier run. The latest run did not replace it."}</p>
+            <p className="mt-1 text-xs text-muted">The status above is the latest run. The finding below is not that run&apos;s result.</p>
+          </Card>
+        ) : null}
         <Card>
           {hasFinding ? (
             <div className="space-y-2 text-sm leading-6">
@@ -436,10 +446,13 @@ export default function IncidentPage() {
                 event.target.value = "";
               }}
             />
+            <p className="mt-3 text-xs text-muted">{fileCountText(data.attachments)}</p>
+            {processingText(data.report.processing) ? <p className="mt-1 text-xs text-muted">{processingText(data.report.processing)}</p> : null}
             <ul className="mt-3 space-y-1 text-sm">
               {(data.attachments ?? []).map((item) => (
                 <li key={item.id}>
-                  {item.filename} · {item.status}
+                  {item.filename} · {attachmentStatusLabel(item.status)}
+                  {item.error ? ` · ${item.error}` : ""}
                 </li>
               ))}
             </ul>

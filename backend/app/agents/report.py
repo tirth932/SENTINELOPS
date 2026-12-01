@@ -50,6 +50,23 @@ def validate_claims(claims: list[dict], evidence_ids: set[str]) -> list[dict]:
                 )
         if sources:
             item["sources"] = sources
+        for key in ("claim_id", "claim_type", "support"):
+            value = claim.get(key)
+            if isinstance(value, str) and value.strip():
+                item[key] = value.strip()
+        contradicting = [str(value) for value in claim.get("contradicting_ids") or [] if str(value) in evidence_ids]
+        if "contradicting_ids" in claim:
+            item["contradicting_ids"] = contradicting
+        anchors = []
+        for anchor in claim.get("anchors") or []:
+            if not isinstance(anchor, dict):
+                continue
+            evidence_id = str(anchor.get("evidence_id") or "")
+            span = scrub(str(anchor.get("span") or ""))
+            if evidence_id in evidence_ids and span:
+                anchors.append({"evidence_id": evidence_id, "span": span})
+        if anchors:
+            item["anchors"] = anchors
         kept.append(item)
     return kept
 
@@ -172,6 +189,9 @@ def build_report(state: dict[str, Any]) -> dict[str, Any]:
             "fingerprint",
             "selection",
             "processing",
+            "recovery_observation",
+            "omissions",
+            "timestamp_notes",
         )
         for key in copied:
             if key in analysis and analysis[key] is not None:

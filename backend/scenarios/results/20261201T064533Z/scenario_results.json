@@ -1,0 +1,3128 @@
+{
+  "generated_at": "2026-12-01T06:47:14Z",
+  "api": "http://localhost:8000",
+  "timeout_seconds": 180.0,
+  "passed": 23,
+  "failed": 0,
+  "scenarios": [
+    {
+      "scenario_id": "pool-exhaustion",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 801,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "connection_pool_exhaustion",
+        "decision": "supported",
+        "alternatives": [
+          "redis_connection_failure",
+          "slow_query"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "connection_pool_exhaustion",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 5,
+        "total": 5,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 5,
+        "total": 5,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 5,
+        "total": 5,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 1,
+        "total": 1,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "recomputed instances * pool_size and max_connections from the evidence text"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 2,
+        "total": 2,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 13,
+        "lines_examined": 13,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "0b7b0037-5cd3-44bf-b5a5-d46a38069c02",
+        "run_id": "a5ed00f4-e76e-409b-90c4-8003ac99c31c",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 2,
+          "ready": 2,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.134
+      },
+      "factual": {
+        "leading_category": "connection_pool_exhaustion",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-351dc7bc06-1",
+          "ev-dbaf7556f2-4",
+          "ev-dbaf7556f2-5"
+        ],
+        "independent_support": null,
+        "causal_edges": [
+          {
+            "relation": "pressures",
+            "from": "retry_amplification",
+            "to": "connection_pool_exhaustion",
+            "established": false,
+            "evidence_ids": [
+              "ev-dbaf7556f2-2",
+              "ev-dbaf7556f2-4"
+            ]
+          }
+        ],
+        "conflicts": [],
+        "calculations": {
+          "pool_capacity": {
+            "note": "150 is configured capacity, not a measurement of concurrent sessions.",
+            "unit": "connections",
+            "excess": 50,
+            "inputs": {
+              "instances": 5,
+              "database_max": 100,
+              "per_instance": 30
+            },
+            "output": 150,
+            "formula": "instances * pool_size - max_connections",
+            "instances": 5,
+            "potential": 150,
+            "expression": "5 instances \u00d7 30 connections = 150 potential connections. Database maximum = 100. Potential excess = 50.",
+            "limitation": "150 is configured capacity, not a measurement of concurrent sessions. Closing a pooled session can return the connection to the pool instead of closing it.",
+            "database_max": 100,
+            "evidence_ids": [],
+            "input_values": {
+              "instances": 5,
+              "database_max": 100,
+              "per_instance": 30
+            },
+            "per_instance": 30
+          }
+        },
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 13,
+          "lines_examined": 13,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "checkout-pool.yaml",
+            "lines_seen": 5,
+            "evidence_id": "ev-351dc7bc06-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 1,
+            "omitted_events": 4
+          },
+          {
+            "filename": "checkout-app.log",
+            "lines_seen": 8,
+            "evidence_id": "ev-dbaf7556f2-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 7,
+            "omitted_events": 1
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "queue-backlog",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 802,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "slow_query",
+        "decision": "supported",
+        "alternatives": [
+          "queue_backlog",
+          "upstream_timeout"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 3,
+        "total": 3,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "slow_query",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 4,
+        "total": 4,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 1,
+        "total": 1,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 5,
+        "lines_examined": 5,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "28c7bf85-6999-410e-89a1-a049a212aa3a",
+        "run_id": "8639c9c3-4782-42bd-ac76-9767c5357e43",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.339
+      },
+      "factual": {
+        "leading_category": "slow_query",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-527ce228e7-2",
+          "ev-527ce228e7-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [
+          {
+            "relation": "triggers",
+            "from": "slow_query",
+            "to": "queue_backlog",
+            "established": false,
+            "evidence_ids": [
+              "ev-527ce228e7-2",
+              "ev-527ce228e7-4"
+            ]
+          }
+        ],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 5,
+          "lines_examined": 5,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "workers.log",
+            "lines_seen": 5,
+            "evidence_id": "ev-527ce228e7-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 4,
+            "omitted_events": 1
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "redis-outage",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 803,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "redis_connection_failure",
+        "decision": "supported",
+        "alternatives": [
+          "slow_query"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "redis_connection_failure",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 4,
+        "lines_examined": 4,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "fa22f45c-73a1-431f-96af-e2e7d9d029f6",
+        "run_id": "f29a4779-414b-4200-a4c6-729aa90f6ba4",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.576
+      },
+      "factual": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "bad-deploy",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 804,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "bad_deployment",
+        "decision": "plausible",
+        "alternatives": [
+          "upstream_timeout"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "bad_deployment",
+      "observed_decision": "plausible",
+      "evidence_citations": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 4,
+        "total": 4,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 1,
+        "total": 1,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 1,
+        "total": 1,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 5,
+        "lines_examined": 5,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "dced0cd7-bdb9-43ca-b742-56b4faa0bdef",
+        "run_id": "8cc41357-5457-4ae1-a310-3f441609efe0",
+        "run_status": "needs_evidence",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 2,
+          "ready": 2,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.604
+      },
+      "factual": {
+        "leading_category": "bad_deployment",
+        "decision": "plausible",
+        "support_label": "moderately_supported",
+        "evidence_ids": [
+          "ev-f5aaeb2f13-2",
+          "ev-f5aaeb2f13-6",
+          "ev-f5aaeb2f13-3",
+          "ev-f5aaeb2f13-4",
+          "ev-f5aaeb2f13-5"
+        ],
+        "independent_support": null,
+        "causal_edges": [
+          {
+            "relation": "temporal",
+            "from": "bad_deployment",
+            "to": "error",
+            "established": false,
+            "evidence_ids": [
+              "ev-f5aaeb2f13-2",
+              "ev-f5aaeb2f13-3"
+            ]
+          }
+        ],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 5,
+          "lines_examined": 5,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "dns-degradation",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 805,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "dns_failure",
+        "decision": "supported",
+        "alternatives": [
+          "upstream_timeout",
+          "tcp_connect_failure"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "dns_failure",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 3,
+        "lines_examined": 3,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "c2bc0368-fca9-45bd-9fc3-a3f9570ba8bc",
+        "run_id": "4c214c52-19d3-45c7-ae46-fc7e98332eb9",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 3.059
+      },
+      "factual": {
+        "leading_category": "dns_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-5facdfefbc-2",
+          "ev-5facdfefbc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 3,
+          "lines_examined": 3,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "tls-expiry",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 806,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "tls_certificate_expired",
+        "decision": "supported",
+        "alternatives": [
+          "upstream_timeout"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "tls_certificate_expired",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 3,
+        "lines_examined": 3,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "ac98f75b-25a4-4e85-9baa-2cc05d8fd4f2",
+        "run_id": "4e45a01f-b125-4a63-b2cb-9c1c26dc4057",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.602
+      },
+      "factual": {
+        "leading_category": "tls_certificate_expired",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-02f79ca388-2",
+          "ev-02f79ca388-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 3,
+          "lines_examined": 3,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "cpu-saturation",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 807,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "cpu_saturation",
+        "decision": "supported",
+        "alternatives": [
+          "slow_query"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "cpu_saturation",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 1,
+        "total": 1,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 3,
+        "lines_examined": 3,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "27cf0086-e92e-49f4-b09e-b9bb3c05aa9f",
+        "run_id": "44774265-04f9-4b20-9e31-faefe8798f04",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.679
+      },
+      "factual": {
+        "leading_category": "cpu_saturation",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-12f8fb1fec-2",
+          "ev-12f8fb1fec-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 3,
+          "lines_examined": 3,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "memory-pressure",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 808,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "memory_growth",
+        "decision": "supported",
+        "alternatives": [
+          "crash_loop"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "memory_growth",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 1,
+        "total": 1,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 5,
+        "lines_examined": 5,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "dd7a5997-21f6-4600-b0c5-8a25efe62aba",
+        "run_id": "2f5f606c-154b-4859-bc03-1706390279fb",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 22.634
+      },
+      "factual": {
+        "leading_category": "memory_growth",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-fe8c72c671-2",
+          "ev-fe8c72c671-3",
+          "ev-fe8c72c671-4",
+          "ev-fe8c72c671-5"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 5,
+          "lines_examined": 5,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "storage-latency",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 809,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "storage_latency",
+        "decision": "supported",
+        "alternatives": [
+          "connection_pool_exhaustion",
+          "slow_query"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "storage_latency",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 4,
+        "total": 4,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "recomputed instances * pool_size and max_connections from the evidence text"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 9,
+        "lines_examined": 9,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "981bf58e-9e32-4f4f-a137-b60ca9f71245",
+        "run_id": "13dfec39-f7a5-4aca-b376-4d9b434d7129",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 2,
+          "ready": 2,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 3.239
+      },
+      "factual": {
+        "leading_category": "storage_latency",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-2089eacb23-2",
+          "ev-2089eacb23-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {
+          "pool_capacity": {
+            "note": "20 is configured capacity, not a measurement of concurrent sessions.",
+            "unit": "connections",
+            "excess": -180,
+            "inputs": {
+              "instances": 2,
+              "database_max": 200,
+              "per_instance": 10
+            },
+            "output": 20,
+            "formula": "instances * pool_size - max_connections",
+            "instances": 2,
+            "potential": 20,
+            "expression": "2 instances \u00d7 10 connections = 20 potential connections. Database maximum = 200. Potential excess = -180.",
+            "limitation": "20 is configured capacity, not a measurement of concurrent sessions. Closing a pooled session can return the connection to the pool instead of closing it.",
+            "database_max": 200,
+            "evidence_ids": [],
+            "input_values": {
+              "instances": 2,
+              "database_max": 200,
+              "per_instance": 10
+            },
+            "per_instance": 10
+          }
+        },
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 9,
+          "lines_examined": 9,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "checkout-pool.yaml",
+            "lines_seen": 4,
+            "evidence_id": "ev-f1272dc72c-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 1,
+            "omitted_events": 3
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "auth-anomaly",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 810,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "authentication_anomaly",
+        "decision": "plausible",
+        "alternatives": [
+          "credential_exposure"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "authentication_anomaly",
+      "observed_decision": "plausible",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 2,
+        "total": 2,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 4,
+        "lines_examined": 4,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "6955f9b4-7aba-49bc-82d1-0f4f1b007463",
+        "run_id": "aaf0b3fb-a17c-4a3a-b4e8-b8d9fcb58295",
+        "run_status": "needs_evidence",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.868
+      },
+      "factual": {
+        "leading_category": "authentication_anomaly",
+        "decision": "plausible",
+        "support_label": "unconfirmed",
+        "evidence_ids": [
+          "ev-30b55e5c7c-2",
+          "ev-30b55e5c7c-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": [
+          "timezone_unknown"
+        ]
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "provider-outage",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 811,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "upstream_timeout",
+        "decision": "supported",
+        "alternatives": [
+          "connection_pool_exhaustion"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "upstream_timeout",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 4,
+        "total": 4,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 1,
+        "total": 1,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 4,
+        "lines_examined": 4,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "db6bad02-63d3-423b-9cd5-e6e16a79a1eb",
+        "run_id": "6895dc48-d792-4729-8b57-f41847aaa978",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.303
+      },
+      "factual": {
+        "leading_category": "upstream_timeout",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-069bae778f-2",
+          "ev-069bae778f-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [
+          {
+            "relation": "pressures",
+            "from": "upstream_timeout",
+            "to": "retry_amplification",
+            "established": false,
+            "evidence_ids": [
+              "ev-069bae778f-2",
+              "ev-069bae778f-4"
+            ]
+          }
+        ],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "cascade",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 812,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "upstream_timeout",
+        "decision": "supported",
+        "alternatives": [
+          "connection_pool_exhaustion",
+          "queue_backlog"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 3,
+        "total": 3,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "upstream_timeout",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 8,
+        "total": 8,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 8,
+        "total": 8,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 8,
+        "total": 8,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 4,
+        "total": 4,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "recomputed instances * pool_size and max_connections from the evidence text"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 10,
+        "lines_examined": 10,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "52bf1031-c8e2-4cf0-9555-ced6463b3596",
+        "run_id": "a8de882c-a5a0-49bf-96f4-43ad06db3873",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 2,
+          "ready": 2,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.466
+      },
+      "factual": {
+        "leading_category": "upstream_timeout",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-61c3359d36-2",
+          "ev-61c3359d36-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [
+          {
+            "relation": "triggers",
+            "from": "upstream_timeout",
+            "to": "connection_pool_exhaustion",
+            "established": false,
+            "evidence_ids": [
+              "ev-61c3359d36-2",
+              "ev-61c3359d36-6"
+            ]
+          },
+          {
+            "relation": "pressures",
+            "from": "upstream_timeout",
+            "to": "retry_amplification",
+            "established": false,
+            "evidence_ids": [
+              "ev-61c3359d36-2",
+              "ev-61c3359d36-4"
+            ]
+          },
+          {
+            "relation": "pressures",
+            "from": "retry_amplification",
+            "to": "connection_pool_exhaustion",
+            "established": false,
+            "evidence_ids": [
+              "ev-61c3359d36-4",
+              "ev-61c3359d36-6"
+            ]
+          },
+          {
+            "relation": "triggers",
+            "from": "upstream_timeout",
+            "to": "queue_backlog",
+            "established": false,
+            "evidence_ids": [
+              "ev-61c3359d36-2",
+              "ev-61c3359d36-5"
+            ]
+          }
+        ],
+        "conflicts": [],
+        "calculations": {
+          "pool_capacity": {
+            "note": "150 is configured capacity, not a measurement of concurrent sessions.",
+            "unit": "connections",
+            "excess": 50,
+            "inputs": {
+              "instances": 5,
+              "database_max": 100,
+              "per_instance": 30
+            },
+            "output": 150,
+            "formula": "instances * pool_size - max_connections",
+            "instances": 5,
+            "potential": 150,
+            "expression": "5 instances \u00d7 30 connections = 150 potential connections. Database maximum = 100. Potential excess = 50.",
+            "limitation": "150 is configured capacity, not a measurement of concurrent sessions. Closing a pooled session can return the connection to the pool instead of closing it.",
+            "database_max": 100,
+            "evidence_ids": [],
+            "input_values": {
+              "instances": 5,
+              "database_max": 100,
+              "per_instance": 30
+            },
+            "per_instance": 30
+          }
+        },
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 10,
+          "lines_examined": 10,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "checkout-pool.yaml",
+            "lines_seen": 4,
+            "evidence_id": "ev-547be3f071-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 1,
+            "omitted_events": 3
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "two-causes",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 813,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "multiple",
+        "decision": "multiple",
+        "alternatives": []
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "connection_pool_exhaustion",
+      "observed_decision": "multiple",
+      "evidence_citations": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 4,
+        "total": 4,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "recomputed instances * pool_size and max_connections from the evidence text"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 8,
+        "lines_examined": 8,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "44bfe021-9b31-4cd4-9cdf-0e3a428bd932",
+        "run_id": "8b9f59d1-2dda-4b45-8a46-5b250dd168bc",
+        "run_status": "completed",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 3,
+          "ready": 3,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.805
+      },
+      "factual": {
+        "leading_category": "connection_pool_exhaustion",
+        "decision": "multiple",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-cef629eea0-1",
+          "ev-029d98aa76-2",
+          "ev-029d98aa76-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {
+          "pool_capacity": {
+            "note": "160 is configured capacity, not a measurement of concurrent sessions.",
+            "unit": "connections",
+            "excess": 60,
+            "inputs": {
+              "instances": 4,
+              "database_max": 100,
+              "per_instance": 40
+            },
+            "output": 160,
+            "formula": "instances * pool_size - max_connections",
+            "instances": 4,
+            "potential": 160,
+            "expression": "4 instances \u00d7 40 connections = 160 potential connections. Database maximum = 100. Potential excess = 60.",
+            "limitation": "160 is configured capacity, not a measurement of concurrent sessions. Closing a pooled session can return the connection to the pool instead of closing it.",
+            "database_max": 100,
+            "evidence_ids": [],
+            "input_values": {
+              "instances": 4,
+              "database_max": 100,
+              "per_instance": 40
+            },
+            "per_instance": 40
+          }
+        },
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 8,
+          "lines_examined": 8,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "checkout-pool.yaml",
+            "lines_seen": 4,
+            "evidence_id": "ev-cef629eea0-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 1,
+            "omitted_events": 3
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "contradictory-metrics",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 814,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "measurement_mismatch",
+        "decision": "plausible",
+        "alternatives": [
+          "connection_pool_exhaustion"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "measurement_mismatch",
+      "observed_decision": "plausible",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 1,
+        "total": 1,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 2,
+        "lines_examined": 2,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "53465a9a-4923-4af2-b47a-18567e6facce",
+        "run_id": "1a95dc20-a57a-40ba-a941-3a8ad9655c5f",
+        "run_status": "needs_evidence",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 2,
+          "ready": 2,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.317
+      },
+      "factual": {
+        "leading_category": "measurement_mismatch",
+        "decision": "plausible",
+        "support_label": "unconfirmed",
+        "evidence_ids": [
+          "ev-e5030ddec2-2",
+          "ev-95574152a7-2"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [
+          "measurement"
+        ],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 2,
+          "lines_examined": 2,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "partial-recurrence",
+      "scenario_version": "8.0.0",
+      "split": "development",
+      "seed": 815,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "network_failure",
+        "decision": "supported",
+        "alternatives": [
+          "dns_failure"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "network_failure",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 4,
+        "total": 4,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 4,
+        "total": 4,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 2,
+        "total": 2,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 6,
+        "lines_examined": 6,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "8b55349a-fb0d-4f5a-a5e1-b1cc68dfa7b8",
+        "run_id": "b6787b41-5445-404a-be96-219d054bfc47",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.422
+      },
+      "factual": {
+        "leading_category": "network_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-f493234f40-2",
+          "ev-f493234f40-3",
+          "ev-f493234f40-6"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": true,
+          "complete": false,
+          "recurring": true,
+          "recovery_line": true
+        },
+        "processing": {
+          "source_lines": 6,
+          "lines_examined": 6,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "heldout-replica-lag",
+      "scenario_version": "8.0.0",
+      "split": "heldout",
+      "seed": 901,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "replication_lag",
+        "decision": "supported",
+        "alternatives": [
+          "slow_query"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "replication_lag",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 3,
+        "lines_examined": 3,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "9c30c6a8-0699-4faa-89bb-cd81f4a83007",
+        "run_id": "6c2d01f5-88bc-4813-a9bd-55a06d6857a1",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.997
+      },
+      "factual": {
+        "leading_category": "replication_lag",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-c338d705af-2",
+          "ev-c338d705af-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 3,
+          "lines_examined": 3,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "heldout-locks",
+      "scenario_version": "8.0.0",
+      "split": "heldout",
+      "seed": 902,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "lock_contention",
+        "decision": "supported",
+        "alternatives": [
+          "slow_query"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "lock_contention",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 2,
+        "lines_examined": 2,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "fe646159-46a8-4725-96ca-f5284921a8d8",
+        "run_id": "99e9d32a-c9e4-4ba7-ac0d-bf55b97f36c4",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.321
+      },
+      "factual": {
+        "leading_category": "lock_contention",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-4a8b4e1482-2",
+          "ev-4a8b4e1482-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 2,
+          "lines_examined": 2,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "heldout-multiple",
+      "scenario_version": "8.0.0",
+      "split": "heldout",
+      "seed": 903,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "multiple",
+        "decision": "multiple",
+        "alternatives": []
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "slow_query",
+      "observed_decision": "multiple",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 4,
+        "lines_examined": 4,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "015997a0-f618-4f0f-8664-c419d0aa7edb",
+        "run_id": "1d3f7935-a6b3-42e3-a761-e77ab7feac85",
+        "run_status": "completed",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 10.643
+      },
+      "factual": {
+        "leading_category": "slow_query",
+        "decision": "multiple",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-6f52b96e7b-2",
+          "ev-6f52b96e7b-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "heldout-deploy-late",
+      "scenario_version": "8.0.0",
+      "split": "heldout",
+      "seed": 904,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "upstream_timeout",
+        "decision": "supported",
+        "alternatives": [
+          "bad_deployment"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 3,
+        "total": 3,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "upstream_timeout",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 3,
+        "lines_examined": 3,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "057efab0-dcc3-490c-b260-3234bc530451",
+        "run_id": "daf8e39a-198e-4223-bede-4c71dc254324",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.869
+      },
+      "factual": {
+        "leading_category": "upstream_timeout",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-79bcd64b48-2",
+          "ev-79bcd64b48-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 3,
+          "lines_examined": 3,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "heldout-scale",
+      "scenario_version": "8.0.0",
+      "split": "heldout",
+      "seed": 905,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "autoscaling_failure",
+        "decision": "supported",
+        "alternatives": [
+          "slow_query"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "autoscaling_failure",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 2,
+        "lines_examined": 2,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "9b98baf3-2efe-43cc-8aee-9348b72f7f7d",
+        "run_id": "9be16c27-f1f3-4480-a746-0e691821b3e8",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.319
+      },
+      "factual": {
+        "leading_category": "autoscaling_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-7d15374362-2",
+          "ev-7d15374362-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 2,
+          "lines_examined": 2,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "heldout-leak",
+      "scenario_version": "8.0.0",
+      "split": "heldout",
+      "seed": 906,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "connection_leak",
+        "decision": "supported",
+        "alternatives": [
+          "connection_pool_exhaustion"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "connection_leak",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 3,
+        "lines_examined": 3,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "478c5708-144d-40ff-868a-802bd845c06e",
+        "run_id": "52002910-6bbc-49c0-b8e4-427032d18848",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.313
+      },
+      "factual": {
+        "leading_category": "connection_leak",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-20f0b82868-2",
+          "ev-20f0b82868-3",
+          "ev-20f0b82868-4"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 3,
+          "lines_examined": 3,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "heldout-disk",
+      "scenario_version": "8.0.0",
+      "split": "heldout",
+      "seed": 907,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "disk_exhaustion",
+        "decision": "supported",
+        "alternatives": [
+          "storage_latency"
+        ]
+      },
+      "leading_hypothesis": {
+        "passed": 2,
+        "total": 2,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": "disk_exhaustion",
+      "observed_decision": "supported",
+      "evidence_citations": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 3,
+        "total": 3,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 3,
+        "total": 3,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 3,
+        "total": 3,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": {
+        "source_lines": 2,
+        "lines_examined": 2,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "6acd97d2-185f-4890-8966-8e5645b1cfa3",
+        "run_id": "17e8254b-efd6-4013-ae35-48dd78b6a581",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 4.869
+      },
+      "factual": {
+        "leading_category": "disk_exhaustion",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b47c8678c-2",
+          "ev-3b47c8678c-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 2,
+          "lines_examined": 2,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "scenario_id": "heldout-insufficient",
+      "scenario_version": "8.0.0",
+      "split": "heldout",
+      "seed": 908,
+      "rules_version": "evidence-7",
+      "parser_version": "lines-6",
+      "overall": "pass",
+      "ground_truth": {
+        "cause": "insufficient",
+        "decision": "insufficient",
+        "alternatives": []
+      },
+      "leading_hypothesis": {
+        "passed": 1,
+        "total": 1,
+        "method": "category, decision, and required companion hypotheses"
+      },
+      "observed_leading": null,
+      "observed_decision": "insufficient",
+      "evidence_citations": {
+        "passed": 0,
+        "total": 0,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "citation_id_validity": {
+        "passed": 0,
+        "total": 0,
+        "method": "each cited evidence id exists on this incident and the cited row has content"
+      },
+      "claim_support": {
+        "passed": 0,
+        "total": 0,
+        "method": "observed or calculated claims share a distinctive token with every cited row, or a verbatim span of that row is in the claim, or the recomputed number matches. Causal claims match a stored edge whose established flag is false. This is overlap, arithmetic, and edge membership, not semantic entailment."
+      },
+      "unsupported_claim_count": 0,
+      "causal_edges": {
+        "passed": 0,
+        "total": 0,
+        "method": "edge ids exist, established is false, and the edge is not a self-loop"
+      },
+      "unsupported_causal_edge_count": 0,
+      "contradiction_handling": {
+        "passed": 1,
+        "total": 1,
+        "method": "expected contradictions require a conflict record"
+      },
+      "calculation_correctness": {
+        "passed": 1,
+        "total": 1,
+        "method": "no pool arithmetic in the evidence"
+      },
+      "recovery_interpretation": {
+        "passed": 1,
+        "total": 1,
+        "method": "a partial or recurring case must not be marked complete"
+      },
+      "recommendations": {
+        "passed": 1,
+        "total": 1,
+        "method": "executable is false and a confirm-or-reject check is present"
+      },
+      "required_phrases": {
+        "passed": 0,
+        "total": 0,
+        "method": "phrase appears in hypotheses, timeline reading, or conflicts"
+      },
+      "forbidden_phrases_present": 0,
+      "processing": null,
+      "limitations": [
+        "Citation id validity checks that each evidence id exists and has content.",
+        "Claim support is distinctive-token overlap, a verbatim span, arithmetic, or stored-edge membership. It is not semantic entailment and it does not use a model judge.",
+        "Natural-language wording is not compared."
+      ],
+      "http": {
+        "incident_id": "7453b099-21f5-44d1-b858-b014b16c6938",
+        "run_id": "a1b54a24-d4b0-4203-b7be-20129ef2a3e6",
+        "run_status": "completed",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 1.78
+      },
+      "factual": {
+        "leading_category": null,
+        "decision": "insufficient",
+        "support_label": null,
+        "evidence_ids": [],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {},
+        "processing": null,
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    }
+  ]
+}

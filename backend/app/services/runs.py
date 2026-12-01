@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -105,6 +106,7 @@ async def append_event(
     payload: dict | None = None,
     redis=None,
 ) -> None:
+    await session.scalar(select(Incident.id).where(Incident.id == incident_id).with_for_update())
     event = IncidentEvent(
         seq=await _next_seq(session, incident_id),
         org_id=org_id,
@@ -236,7 +238,10 @@ async def _replace_children(session: AsyncSession, run: AgentRun, incident: Inci
     incident.status = values.get("status") or incident.status
     if incident.status == "resolved":
         incident.resolved_at = datetime.now(UTC)
-    run.usage = values.get("usage") or {}
+    attempts = list((run.usage or {}).get("attempts") or [])
+    run.usage = dict(values.get("usage") or {})
+    if attempts:
+        run.usage["attempts"] = attempts
     run.report = report or {}
     run.model_provider = (report.get("model_mode") if report else None) or run.model_provider
     await _save_memory(session, incident, run, values.get("memory_plan") or [])
@@ -421,46 +426,11 @@ async def cancel_persisted_run(run_id: str, redis=None) -> None:
             )
 
 
-async def sweep_stuck_runs() -> int:
-    """Runs left in `running` past the job timeout were not completed."""
-    from app.db import SessionLocal
+async def sweep_stuck_runs(pool=None) -> int:
+    """Recover or cancel runs left behind by a stopped worker."""
 
-    settings = get_settings()
-    cutoff = datetime.now(UTC) - timedelta(seconds=settings.run_timeout_seconds)
-    changed = 0
-    async with SessionLocal() as session:
-        rows = list((await session.scalars(select(AgentRun).where(AgentRun.status == "running"))).all())
-        for run in rows:
-            if run.started_at is not None and run.started_at >= cutoff:
-                continue
-            incident = await session.get(Incident, run.incident_id)
-            priors = list(
-                (
-                    await session.scalars(
-                        select(AgentRun)
-                        .where(AgentRun.incident_id == run.incident_id, AgentRun.id != run.id)
-                        .order_by(AgentRun.created_at.desc())
-                    )
-                ).all()
-            )
-            settle_interrupted(run, incident, priors)
-            changed += 1
-            if incident is not None:
-                await append_event(
-                    session,
-                    org_id=incident.org_id,
-                    incident_id=incident.id,
-                    run_id=run.id,
-                    kind="cancelled",
-                    message="The worker stopped before the run finished.",
-                    payload={"status": "cancelled", "reason": "worker_interrupted"},
-                    redis=None,
-                )
-        if changed:
-            await session.commit()
-    if changed:
-        log.warning("stuck_runs_cancelled", error_category="worker", count=changed)
-    return changed
+    result = await recover_stuck_runs(pool)
+    return int(result["cancelled"])
 
 
 def _failure_message(exc: Exception) -> str:
@@ -474,7 +444,7 @@ async def execute_run(run_id: str, redis=None) -> None:
     try:
         await _execute_run(run_id, redis)
     except asyncio.CancelledError:
-        await cancel_persisted_run(run_id, redis)
+        await note_interruption(run_id, redis)
         raise
 
 
@@ -484,12 +454,15 @@ async def _execute_run(run_id: str, redis=None) -> None:
     graph = await open_checkpointer()
     async with SessionLocal() as session:
         run, incident, service = await _load(session, run_id)
-        if not should_start_run(run.status):
+        usage = dict(run.usage or {})
+        resuming = run.status == "running" and (usage.get("recovery") or {}).get("action") == "resume"
+        if not resuming and not should_start_run(run.status):
             return
-        run.status = "running"
-        run.started_at = datetime.now(UTC)
-        incident.status = "investigating"
-        await session.commit()
+        if not resuming:
+            run.status = "running"
+            run.started_at = datetime.now(UTC)
+            incident.status = "investigating"
+            await session.commit()
         org_id, incident_id = incident.org_id, incident.id
         mode = incident.mode or ("sandbox" if incident.scenario_key else "real")
         scenario = incident.scenario_key or ""
@@ -530,6 +503,9 @@ async def _execute_run(run_id: str, redis=None) -> None:
     incident_id_var.set(str(incident_id))
     run_id_var.set(run_id)
     org_id_var.set(str(org_id))
+    hold = float(os.environ.get("SENTINELOPS_WORKER_HOLD_SECONDS") or 0)
+    if hold > 0 and not resuming:
+        await asyncio.sleep(hold)
     if mode == "sandbox":
         _store.bind(str(incident_id), scenario or "unknown")
     registry = ToolRegistry(_store, budget=get_settings().agent_tool_budget)
@@ -560,6 +536,7 @@ async def _execute_run(run_id: str, redis=None) -> None:
     config = {
         "configurable": {
             "thread_id": run_id,
+            "resuming": resuming,
             "registry": registry,
             "store": _store,
             "emit": emit,
@@ -568,7 +545,10 @@ async def _execute_run(run_id: str, redis=None) -> None:
         "recursion_limit": 50,
     }
     try:
-        await graph.ainvoke(state, config)
+        if resuming:
+            await graph.ainvoke(None, config)
+        else:
+            await graph.ainvoke(state, config)
         snapshot = await graph.aget_state(config)
         await _finish(run_id, snapshot, redis)
     except Exception as exc:
@@ -583,6 +563,9 @@ async def _execute_run(run_id: str, redis=None) -> None:
             if not await restore_prior_incident(session, incident, run.id):
                 incident.status = "failed"
             await session.commit()
+            from app.metrics import record_investigation
+
+            record_investigation("failed")
             await append_event(
                 session,
                 org_id=incident.org_id,
@@ -615,7 +598,7 @@ async def resume_run(run_id: str, decision: dict, redis=None) -> None:
         snapshot = await graph.aget_state(config)
         await _finish(run_id, snapshot, redis)
     except asyncio.CancelledError:
-        await cancel_persisted_run(run_id, redis)
+        await note_interruption(run_id, redis)
         raise
 
 
@@ -625,6 +608,8 @@ async def _finish(run_id: str, snapshot, redis) -> None:
     values: dict[str, Any] = snapshot.values
     async with SessionLocal() as session:
         run, incident, _service = await _load(session, run_id)
+        if run.report and run.status in _TERMINAL_RUNS:
+            return
         await _replace_children(session, run, incident, values)
         if _paused(snapshot):
             payload = _interrupt_payload(snapshot)
@@ -658,6 +643,9 @@ async def _finish(run_id: str, snapshot, redis) -> None:
         incident.status = incident_status
         run.finished_at = datetime.now(UTC)
         await session.commit()
+        from app.metrics import record_investigation
+
+        record_investigation(incident_status)
         kind = "completed" if run_status == "completed" else run_status
         await append_event(
             session,
@@ -669,3 +657,208 @@ async def _finish(run_id: str, snapshot, redis) -> None:
             payload={"status": run_status},
             redis=redis,
         )
+
+
+def _attempt(usage: dict, action: str) -> dict:
+    updated = dict(usage)
+    attempts = list(updated.get("attempts") or [])
+    attempts.append({"action": action, "at": datetime.now(UTC).isoformat()})
+    updated["attempts"] = attempts
+    return updated
+
+
+async def note_interruption(run_id: str, redis=None) -> None:
+    """Remember that the worker stopped. The first interrupt can be resumed. The next one is cancelled."""
+
+    from app.db import SessionLocal
+
+    async with SessionLocal() as session:
+        try:
+            run_uuid = uuid.UUID(run_id)
+        except ValueError:
+            return
+        run = await session.get(AgentRun, run_uuid)
+        if run is None or run.status in _TERMINAL_RUNS:
+            return
+        usage = dict(run.usage or {})
+        resume_count = sum(1 for item in usage.get("attempts") or [] if item.get("action") == "resume")
+        if resume_count >= 1:
+            incident = await session.get(Incident, run.incident_id)
+            priors = list(
+                (
+                    await session.scalars(
+                        select(AgentRun)
+                        .where(AgentRun.incident_id == run.incident_id, AgentRun.id != run.id)
+                        .order_by(AgentRun.created_at.desc())
+                    )
+                ).all()
+            )
+            settle_interrupted(run, incident, priors)
+            run.usage = _attempt(usage, "cancel")
+            await session.commit()
+            return
+        updated = _attempt(usage, "interrupted")
+        updated["interrupted"] = True
+        run.usage = updated
+        await session.commit()
+        if redis is not None:
+            incident = await session.get(Incident, run.incident_id)
+            if incident is not None:
+                await append_event(
+                    session,
+                    org_id=incident.org_id,
+                    incident_id=incident.id,
+                    run_id=run.id,
+                    kind="interrupted",
+                    message="The worker stopped. The run can resume from its last checkpoint.",
+                    payload={"status": run.status},
+                    redis=redis,
+                )
+
+
+async def release_attachment(attachment_id: str) -> None:
+    """Return an in-flight extraction to uploaded so another worker can retry it."""
+
+    from app.db import SessionLocal
+    from app.models import Attachment
+
+    try:
+        parsed = uuid.UUID(attachment_id)
+    except ValueError:
+        return
+    async with SessionLocal() as session:
+        row = await session.get(Attachment, parsed)
+        if row is None or row.status != "processing":
+            return
+        row.status = "uploaded"
+        await session.commit()
+
+
+async def _enqueue_existing(pool, name: str, identifier: str) -> None:
+    if pool is None:
+        return
+    job_id = f"run:{identifier}" if name == "run_investigation" else f"attachment:{identifier}"
+    try:
+        job = await pool.enqueue_job(name, identifier, "", _job_id=job_id)
+        if job is None and name == "run_investigation":
+            # The interrupted job id is still in Redis after max_tries=1. Resume needs its own id.
+            await pool.enqueue_job(name, identifier, "", _job_id=f"{job_id}:resume")
+    except Exception as exc:  # noqa: BLE001 — recovery must not crash the worker
+        log.warning("recovery_enqueue_failed", error_category="worker", error_type=exc.__class__.__name__)
+
+
+async def recover_stuck_runs(pool=None) -> dict[str, int]:
+    """Resume a checkpoint once, keep a finished report, or cancel work that cannot resume."""
+
+    from app.db import SessionLocal
+    from app.models import Attachment
+    from app.services.recovery import checkpoint_flags, decide_recovery
+
+    counts = {"resumed": 0, "cancelled": 0, "kept": 0, "requeued": 0, "attachments": 0}
+    graph = None
+    try:
+        graph = await open_checkpointer()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("recovery_checkpoint_unavailable", error_category="worker", error_type=exc.__class__.__name__)
+    settings = get_settings()
+    cutoff = datetime.now(UTC) - timedelta(seconds=settings.run_timeout_seconds)
+    resume_ids: list[str] = []
+    attachment_ids: list[str] = []
+    finish_later: list[tuple[str, object]] = []
+    async with SessionLocal() as session:
+        rows = list(
+            (
+                await session.scalars(
+                    select(AgentRun).where(AgentRun.status.in_(("running", "queued"))).with_for_update(skip_locked=True)
+                )
+            ).all()
+        )
+        for run in rows:
+            if run.status == "queued":
+                resume_ids.append(str(run.id))
+                counts["requeued"] += 1
+                continue
+            usage = dict(run.usage or {})
+            resume_count = sum(1 for item in usage.get("attempts") or [] if item.get("action") == "resume")
+            interrupted = bool(usage.get("interrupted"))
+            stale = run.started_at is None or run.started_at < cutoff
+            has_report = bool(run.report)
+            pending = False
+            finished = False
+            snapshot = None
+            if graph is not None and not has_report:
+                try:
+                    snapshot = await graph.aget_state({"configurable": {"thread_id": str(run.id)}})
+                    pending, finished = checkpoint_flags(snapshot, readable=True)
+                except Exception:  # noqa: BLE001
+                    snapshot = None
+                    pending, finished = checkpoint_flags(None, readable=False)
+            action = decide_recovery(
+                has_report=has_report,
+                checkpoint_pending=pending,
+                checkpoint_finished=finished,
+                interrupted=interrupted,
+                stale=stale,
+                resume_count=resume_count,
+            )
+            if action == "leave":
+                continue
+            if action == "resume" and pool is None:
+                continue
+            if action == "keep_report":
+                if not has_report and snapshot is not None and finished:
+                    finish_later.append((str(run.id), snapshot))
+                elif run.status == "running":
+                    run.status = "completed"
+                    run.finished_at = datetime.now(UTC)
+                    run.usage = _attempt(usage, "keep_report")
+                counts["kept"] += 1
+                continue
+            if action == "resume":
+                updated = _attempt(usage, "resume")
+                updated["interrupted"] = False
+                updated["recovery"] = {"action": "resume"}
+                run.usage = updated
+                run.started_at = datetime.now(UTC)
+                resume_ids.append(str(run.id))
+                counts["resumed"] += 1
+                from app.metrics import record_job
+
+                record_job("recovered", 0)
+                continue
+            incident = await session.get(Incident, run.incident_id)
+            priors = list(
+                (
+                    await session.scalars(
+                        select(AgentRun)
+                        .where(AgentRun.incident_id == run.incident_id, AgentRun.id != run.id)
+                        .order_by(AgentRun.created_at.desc())
+                    )
+                ).all()
+            )
+            settle_interrupted(run, incident, priors)
+            run.usage = _attempt(dict(run.usage or {}), "cancel")
+            counts["cancelled"] += 1
+            from app.metrics import record_job
+
+            record_job("cancelled", 0)
+        attachments = list(
+            (await session.scalars(select(Attachment).where(Attachment.status == "processing").with_for_update(skip_locked=True))).all()
+        )
+        for attachment in attachments:
+            created = attachment.created_at
+            if created is not None and created >= cutoff:
+                continue
+            attachment.status = "uploaded"
+            attachment_ids.append(str(attachment.id))
+            counts["attachments"] += 1
+        await session.commit()
+    for run_id, snapshot in finish_later:
+        await _finish(run_id, snapshot, None)
+    for run_id in resume_ids:
+        await _enqueue_existing(pool, "run_investigation", run_id)
+    for attachment_id in attachment_ids:
+        await _enqueue_existing(pool, "process_attachment", attachment_id)
+    if any(counts.values()):
+        log.warning("runs_recovered", error_category="worker", **{key: value for key, value in counts.items()})
+    return counts

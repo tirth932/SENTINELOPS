@@ -1,0 +1,14 @@
+{
+  "command": "docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps -e DATABASE_URL=postgresql+asyncpg://sentinel:sentinel@postgres:5432/sentinelops -e REDIS_URL=redis://:sentinelops-dev@redis:6379/0 api pytest -q --tb=line tests/test_tenants.py",
+  "postgres_published": false,
+  "result": "1 passed in 8.12s",
+  "checks": [
+    "attachment download by the owner",
+    "attachment download, delete, incident read, and follow-up by the other organization return 404",
+    "evidence library does not contain the other organization's incident or log line",
+    "another organization's run id is not an incident the other organization can read",
+    "follow-up history is visible to the owner and absent from the other organization's 404 body",
+    "rate-limit keys rl:incident:{org_id} stay separate"
+  ],
+  "outcome": "pass"
+}

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.errors import ConflictError
 from app.files.extract import extract
 from app.files.validate import extension_of, safe_filename, sha256, validate_upload
-from app.models import Attachment, EvidenceRecord, ExtractionJob, Incident
+from app.models import AgentRun, Attachment, EvidenceRecord, ExtractionJob, Incident, IncidentEvent
 from app.services.runs import append_event
 from app.storage import get_storage
 
@@ -23,7 +25,7 @@ def _observed_at(value: object) -> datetime | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
+        return None
     return parsed
 
 
@@ -89,6 +91,26 @@ async def store_upload(
     return attachment
 
 
+async def discard_unstarted_incident(session: AsyncSession, incident: Incident) -> None:
+    """Remove an incident that never started. A started run is left in place."""
+
+    started = await session.scalar(select(AgentRun.id).where(AgentRun.incident_id == incident.id))
+    if started is not None:
+        raise ConflictError("An investigation that has already started cannot be discarded.")
+    attachments = list(await session.scalars(select(Attachment).where(Attachment.incident_id == incident.id)))
+    storage = get_storage()
+    for attachment in attachments:
+        if attachment.object_key and attachment.object_key != "pending":
+            storage.delete(attachment.object_key)
+    attachment_ids = [attachment.id for attachment in attachments]
+    if attachment_ids:
+        await session.execute(delete(ExtractionJob).where(ExtractionJob.attachment_id.in_(attachment_ids)))
+    await session.execute(delete(Attachment).where(Attachment.incident_id == incident.id))
+    await session.execute(delete(EvidenceRecord).where(EvidenceRecord.incident_id == incident.id))
+    await session.execute(delete(IncidentEvent).where(IncidentEvent.incident_id == incident.id))
+    await session.delete(incident)
+
+
 async def extract_attachment(attachment_id: str, redis=None) -> None:
     from app.db import SessionLocal
 
@@ -103,10 +125,13 @@ async def extract_attachment(attachment_id: str, redis=None) -> None:
         if job is not None:
             job.status = "processing"
         await session.commit()
+        started = time.perf_counter()
         try:
             if not get_storage().exists(attachment.object_key):
                 raise FileNotFoundError(attachment.object_key)
             data = get_storage().get(attachment.object_key)
+            # Serialize extracts for one incident. Two files otherwise deadlock on the incident row.
+            await session.scalar(select(Incident.id).where(Incident.id == attachment.incident_id).with_for_update())
             await session.execute(
                 delete(EvidenceRecord).where(
                     EvidenceRecord.incident_id == attachment.incident_id,
@@ -161,10 +186,33 @@ async def extract_attachment(attachment_id: str, redis=None) -> None:
                 redis=redis,
             )
             await session.commit()
-        except Exception as exc:
             from app.logging import log
 
-            log.error("extraction_failed", error_category="storage", error_type=exc.__class__.__name__)
+            log.info(
+                "stage",
+                stage="extract",
+                duration_ms=round((time.perf_counter() - started) * 1000, 3),
+                outcome="ok",
+            )
+        except Exception as exc:
+            from app.logging import log
+            from app.metrics import record_extraction_failure
+
+            record_extraction_failure()
+            log.error(
+                "extraction_failed",
+                error_category="storage",
+                error_type=exc.__class__.__name__,
+                duration_ms=round((time.perf_counter() - started) * 1000, 3),
+                outcome="error",
+            )
+            await session.rollback()
+            attachment = await session.get(Attachment, uuid.UUID(attachment_id))
+            if attachment is None:
+                return
+            job = await session.scalar(
+                select(ExtractionJob).where(ExtractionJob.attachment_id == attachment.id).order_by(ExtractionJob.created_at.desc())
+            )
             attachment.status = "failed"
             attachment.error = exc.__class__.__name__
             if job is not None:

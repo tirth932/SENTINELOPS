@@ -1,0 +1,15 @@
+{
+  "generated_at": "2026-12-01T06:59:52Z",
+  "executed": false,
+  "process_llm_provider": "deterministic",
+  "live_request_sent": false,
+  "scenario_count": 23,
+  "ground_truth_in_prompt": false,
+  "deterministic_engine_replaced": false,
+  "claim_support_method": "token overlap, verbatim span, recomputed number, or causal-edge membership",
+  "settings_file_has_provider_key": true,
+  "process_environment_has_provider_key": false,
+  "blocker": "The regression API was pinned to LLM_PROVIDER=deterministic. The process environment did not export GROQ_API_KEY, so this command sent no live request. The settings file does contain a key.",
+  "required_to_complete": "Recreate the API and worker with LLM_PROVIDER=groq so they load the configured key, then run: python -m scenarios.live_eval --api http://127.0.0.1:8000",
+  "fake_provider_unit_tests": "passed in tests/test_production.py (malformed JSON, missing field, timeout, unknown citation, injected narrative)"
+}

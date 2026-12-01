@@ -177,7 +177,7 @@ def test_the_same_evidence_has_one_fingerprint():
     )
     assert second is not None
     assert first["fingerprint"]["value"] == second["fingerprint"]["value"]
-    assert first["fingerprint"]["rules_version"] == "evidence-6"
+    assert first["fingerprint"]["rules_version"] == "evidence-7"
     assert first["fingerprint"]["parser_version"] == "lines-6"
     assert "narrative" not in first["fingerprint"]
     assert first["fingerprint"]["support_label"]

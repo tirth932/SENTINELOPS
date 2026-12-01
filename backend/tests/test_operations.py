@@ -132,15 +132,15 @@ async def test_cancelling_execution_does_not_mark_the_run_completed(monkeypatch)
     async def fail_midway(run_id: str, redis=None) -> None:
         raise asyncio.CancelledError()
 
-    async def record(run_id: str, redis=None) -> None:
+    async def record_interrupt(run_id: str, redis=None) -> None:
         seen["run_id"] = run_id
-        seen["status"] = "cancelled"
+        seen["status"] = "interrupted"
 
     monkeypatch.setattr("app.services.runs._execute_run", fail_midway)
-    monkeypatch.setattr("app.services.runs.cancel_persisted_run", record)
+    monkeypatch.setattr("app.services.runs.note_interruption", record_interrupt)
     with pytest.raises(asyncio.CancelledError):
         await execute_run("run-1")
-    assert seen == {"run_id": "run-1", "status": "cancelled"}
+    assert seen == {"run_id": "run-1", "status": "interrupted"}
 
 
 @pytest.mark.asyncio

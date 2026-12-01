@@ -1,0 +1,5 @@
+service: checkout
+environment: production
+instances: 5
+pool_size: 30
+max_connections: 100

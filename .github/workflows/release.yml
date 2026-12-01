@@ -1,6 +1,7 @@
 name: release
 
-# Manual only. This builds an image and records the version. It does not push or deploy.
+# Manual image build and registry push. This workflow does not deploy.
+# Production deployment is a separate operator step and is not triggered by a pull request.
 on:
   workflow_dispatch:
     inputs:
@@ -9,8 +10,16 @@ on:
         required: false
         default: main
 
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
 jobs:
-  build:
+  image:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,9 +30,29 @@ jobs:
         run: |
           echo "version=0.1.0" >> "$GITHUB_OUTPUT"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "owner=$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
       - name: Build backend image
-        run: docker build -t "sentinelops-api:${{ steps.build.outputs.version }}" --build-arg "GIT_SHA=${{ steps.build.outputs.sha }}" backend
+        run: |
+          docker build --target runtime \
+            -t "ghcr.io/${{ steps.build.outputs.owner }}/sentinelops-api:${{ steps.build.outputs.sha }}" \
+            -t "ghcr.io/${{ steps.build.outputs.owner }}/sentinelops-api:${{ steps.build.outputs.version }}" \
+            --build-arg "GIT_SHA=${{ steps.build.outputs.sha }}" \
+            --label "org.opencontainers.image.revision=${{ steps.build.outputs.sha }}" \
+            --label "org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}" \
+            --label "org.opencontainers.image.version=${{ steps.build.outputs.version }}" \
+            backend
+      - name: Image vulnerability scan
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.58.1 image --severity CRITICAL --ignore-unfixed --exit-code 1 \
+            "ghcr.io/${{ steps.build.outputs.owner }}/sentinelops-api:${{ steps.build.outputs.sha }}"
+      - name: Push
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "ghcr.io/${{ steps.build.outputs.owner }}/sentinelops-api:${{ steps.build.outputs.sha }}"
+          docker push "ghcr.io/${{ steps.build.outputs.owner }}/sentinelops-api:${{ steps.build.outputs.version }}"
       - name: Record
         run: |
-          echo "Built sentinelops-api:${{ steps.build.outputs.version }} from ${{ steps.build.outputs.sha }}"
-          echo "This workflow does not push the image and does not deploy."
+          echo "Pushed ghcr.io/${{ steps.build.outputs.owner }}/sentinelops-api:${{ steps.build.outputs.sha }}"
+          echo "Also tagged ${{ steps.build.outputs.version }}. Previous tags remain in the registry until an operator deletes them."
+          echo "This workflow does not deploy and does not roll back a database migration."

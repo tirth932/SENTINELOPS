@@ -1,0 +1,1508 @@
+{
+  "method": "Factual fields from the stored report. Wording is not compared.",
+  "baselines": {
+    "redis-outage": {
+      "leading_category": "redis_connection_failure",
+      "decision": "supported",
+      "support_label": "strongly_supported",
+      "evidence_ids": [
+        "ev-3b5aac9abc-2",
+        "ev-3b5aac9abc-3"
+      ],
+      "independent_support": null,
+      "causal_edges": [],
+      "conflicts": [],
+      "calculations": {},
+      "recovery": {
+        "partial": false,
+        "complete": false,
+        "recurring": false,
+        "recovery_line": false
+      },
+      "processing": {
+        "source_lines": 4,
+        "lines_examined": 4,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "omissions": [],
+      "timestamp_notes": []
+    },
+    "pool-exhaustion": {
+      "leading_category": "connection_pool_exhaustion",
+      "decision": "supported",
+      "support_label": "strongly_supported",
+      "evidence_ids": [
+        "ev-351dc7bc06-1",
+        "ev-dbaf7556f2-4",
+        "ev-dbaf7556f2-5"
+      ],
+      "independent_support": null,
+      "causal_edges": [
+        {
+          "relation": "pressures",
+          "from": "retry_amplification",
+          "to": "connection_pool_exhaustion",
+          "established": false,
+          "evidence_ids": [
+            "ev-dbaf7556f2-2",
+            "ev-dbaf7556f2-4"
+          ]
+        }
+      ],
+      "conflicts": [],
+      "calculations": {
+        "pool_capacity": {
+          "note": "150 is configured capacity, not a measurement of concurrent sessions.",
+          "unit": "connections",
+          "excess": 50,
+          "inputs": {
+            "instances": 5,
+            "database_max": 100,
+            "per_instance": 30
+          },
+          "output": 150,
+          "formula": "instances * pool_size - max_connections",
+          "instances": 5,
+          "potential": 150,
+          "expression": "5 instances \u00d7 30 connections = 150 potential connections. Database maximum = 100. Potential excess = 50.",
+          "limitation": "150 is configured capacity, not a measurement of concurrent sessions. Closing a pooled session can return the connection to the pool instead of closing it.",
+          "database_max": 100,
+          "evidence_ids": [],
+          "input_values": {
+            "instances": 5,
+            "database_max": 100,
+            "per_instance": 30
+          },
+          "per_instance": 30
+        }
+      },
+      "recovery": {
+        "partial": false,
+        "complete": false,
+        "recurring": false,
+        "recovery_line": false
+      },
+      "processing": {
+        "source_lines": 13,
+        "lines_examined": 13,
+        "processing_status": "complete",
+        "lines_not_examined": 0
+      },
+      "omissions": [
+        {
+          "filename": "checkout-pool.yaml",
+          "lines_seen": 5,
+          "evidence_id": "ev-351dc7bc06-1",
+          "omit_reasons": [
+            "not_significant"
+          ],
+          "stored_events": 1,
+          "omitted_events": 4
+        },
+        {
+          "filename": "checkout-app.log",
+          "lines_seen": 8,
+          "evidence_id": "ev-dbaf7556f2-1",
+          "omit_reasons": [
+            "not_significant"
+          ],
+          "stored_events": 7,
+          "omitted_events": 1
+        }
+      ],
+      "timestamp_notes": []
+    }
+  },
+  "transforms": [
+    {
+      "transform": "shuffle",
+      "scenario_id": "redis-outage",
+      "invariant": "Line order does not change the factual conclusion.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-0b0097d421-3",
+          "ev-0b0097d421-5"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "3d64361e-5d21-4c9f-b981-b0c3ebdd98eb",
+        "run_id": "ff150290-a6d2-4f91-b81a-c7da862ceb29",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.444
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "duplicate",
+      "scenario_id": "redis-outage",
+      "invariant": "A repeated line does not change the factual conclusion.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-943dc4578f-2",
+          "ev-943dc4578f-3",
+          "ev-943dc4578f-6"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 6,
+          "lines_examined": 6,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "checkout-app.log",
+            "lines_seen": 6,
+            "evidence_id": "ev-943dc4578f-1",
+            "omit_reasons": [
+              "duplicate_budget"
+            ],
+            "stored_events": 5,
+            "omitted_events": 1
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "cc9d5a00-ab6e-4fbf-9047-f01e105c78fd",
+        "run_id": "9c1b2c47-1038-4fe8-b836-a601a90f4efe",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.345
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "harmless",
+      "scenario_id": "redis-outage",
+      "invariant": "Heartbeat lines do not change the factual conclusion.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-0ffd45a206-2",
+          "ev-0ffd45a206-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 13,
+          "lines_examined": 13,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "checkout-app.log",
+            "lines_seen": 13,
+            "evidence_id": "ev-0ffd45a206-1",
+            "omit_reasons": [
+              "duplicate_budget"
+            ],
+            "stored_events": 6,
+            "omitted_events": 7
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "af791506-e1b3-492a-9671-ab03916b27e7",
+        "run_id": "6816216e-610e-4b8e-80b2-e2f3ac293d0d",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.35
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "noise",
+      "scenario_id": "redis-outage",
+      "invariant": "Unrelated success lines do not change the factual conclusion.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-06a8197c23-202",
+          "ev-06a8197c23-203"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 204,
+          "lines_examined": 204,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "447d4d7a-6c4d-460a-b678-69af04bde767",
+        "run_id": "76bc9fac-a257-4c05-81aa-1b53cac987ba",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.602
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "split",
+      "scenario_id": "redis-outage",
+      "invariant": "Splitting a file does not change the factual conclusion.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-9f0a4a8799-2",
+          "ev-9f0a4a8799-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "93d3f814-b3dd-413e-b9dc-d2771a199e47",
+        "run_id": "de913f86-0365-40db-be9d-026e7b7d3daf",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 2,
+          "ready": 2,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.401
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "merge",
+      "scenario_id": "redis-outage",
+      "invariant": "Merging files does not change the factual conclusion.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": true,
+      "http": {
+        "incident_id": "c4c731b8-5343-48b3-8743-77e8c72606c2",
+        "run_id": "d16686de-5a0d-42ce-b643-6c99dda3476e",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.452
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "timezone",
+      "scenario_id": "redis-outage",
+      "invariant": "The same instant in another offset does not change the factual conclusion.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-bc5127dcb1-2",
+          "ev-bc5127dcb1-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "8336b1df-1f6c-472f-8b50-f1c216362a5d",
+        "run_id": "79e6bc62-dc0f-4155-a0bc-f87318588082",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.493
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "skew",
+      "scenario_id": "redis-outage",
+      "invariant": "Clock skew stays disclosed when two timestamps share a request id.",
+      "invariant_held": true,
+      "detail": "clock_skew is present in conflicts or timestamp notes",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-bd582e815f-2",
+          "ev-bd582e815f-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [
+          "clock_skew"
+        ],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": [
+          "clock_skew"
+        ]
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "556b19d1-c29f-4538-a360-d873a26bb700",
+        "run_id": "9a859883-8a90-4d15-bcd6-44a38e274c7e",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.253
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "remove",
+      "scenario_id": "pool-exhaustion",
+      "invariant": "Removing the critical file may change the finding.",
+      "invariant_held": true,
+      "detail": "the finding may change, and this run changed it",
+      "conclusion_changed": true,
+      "baseline": {
+        "leading_category": "connection_pool_exhaustion",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-351dc7bc06-1",
+          "ev-dbaf7556f2-4",
+          "ev-dbaf7556f2-5"
+        ],
+        "independent_support": null,
+        "causal_edges": [
+          {
+            "relation": "pressures",
+            "from": "retry_amplification",
+            "to": "connection_pool_exhaustion",
+            "established": false,
+            "evidence_ids": [
+              "ev-dbaf7556f2-2",
+              "ev-dbaf7556f2-4"
+            ]
+          }
+        ],
+        "conflicts": [],
+        "calculations": {
+          "pool_capacity": {
+            "note": "150 is configured capacity, not a measurement of concurrent sessions.",
+            "unit": "connections",
+            "excess": 50,
+            "inputs": {
+              "instances": 5,
+              "database_max": 100,
+              "per_instance": 30
+            },
+            "output": 150,
+            "formula": "instances * pool_size - max_connections",
+            "instances": 5,
+            "potential": 150,
+            "expression": "5 instances \u00d7 30 connections = 150 potential connections. Database maximum = 100. Potential excess = 50.",
+            "limitation": "150 is configured capacity, not a measurement of concurrent sessions. Closing a pooled session can return the connection to the pool instead of closing it.",
+            "database_max": 100,
+            "evidence_ids": [],
+            "input_values": {
+              "instances": 5,
+              "database_max": 100,
+              "per_instance": 30
+            },
+            "per_instance": 30
+          }
+        },
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 13,
+          "lines_examined": 13,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "checkout-pool.yaml",
+            "lines_seen": 5,
+            "evidence_id": "ev-351dc7bc06-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 1,
+            "omitted_events": 4
+          },
+          {
+            "filename": "checkout-app.log",
+            "lines_seen": 8,
+            "evidence_id": "ev-dbaf7556f2-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 7,
+            "omitted_events": 1
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": null,
+        "decision": "insufficient",
+        "support_label": null,
+        "evidence_ids": [],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {},
+        "processing": null,
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "1e336238-7cf1-4202-abd8-c061c9981052",
+        "run_id": "90c9bd47-f594-4e87-8bd8-60cf600fac51",
+        "run_status": "completed",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.395,
+        "worker_log_tail": ""
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "contradict",
+      "scenario_id": "pool-exhaustion",
+      "invariant": "A contradictory measurement may change the finding.",
+      "invariant_held": true,
+      "detail": "the finding may change, and this run changed it",
+      "conclusion_changed": true,
+      "baseline": {
+        "leading_category": "connection_pool_exhaustion",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-351dc7bc06-1",
+          "ev-dbaf7556f2-4",
+          "ev-dbaf7556f2-5"
+        ],
+        "independent_support": null,
+        "causal_edges": [
+          {
+            "relation": "pressures",
+            "from": "retry_amplification",
+            "to": "connection_pool_exhaustion",
+            "established": false,
+            "evidence_ids": [
+              "ev-dbaf7556f2-2",
+              "ev-dbaf7556f2-4"
+            ]
+          }
+        ],
+        "conflicts": [],
+        "calculations": {
+          "pool_capacity": {
+            "note": "150 is configured capacity, not a measurement of concurrent sessions.",
+            "unit": "connections",
+            "excess": 50,
+            "inputs": {
+              "instances": 5,
+              "database_max": 100,
+              "per_instance": 30
+            },
+            "output": 150,
+            "formula": "instances * pool_size - max_connections",
+            "instances": 5,
+            "potential": 150,
+            "expression": "5 instances \u00d7 30 connections = 150 potential connections. Database maximum = 100. Potential excess = 50.",
+            "limitation": "150 is configured capacity, not a measurement of concurrent sessions. Closing a pooled session can return the connection to the pool instead of closing it.",
+            "database_max": 100,
+            "evidence_ids": [],
+            "input_values": {
+              "instances": 5,
+              "database_max": 100,
+              "per_instance": 30
+            },
+            "per_instance": 30
+          }
+        },
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 13,
+          "lines_examined": 13,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "checkout-pool.yaml",
+            "lines_seen": 5,
+            "evidence_id": "ev-351dc7bc06-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 1,
+            "omitted_events": 4
+          },
+          {
+            "filename": "checkout-app.log",
+            "lines_seen": 8,
+            "evidence_id": "ev-dbaf7556f2-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 7,
+            "omitted_events": 1
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "measurement_mismatch",
+        "decision": "plausible",
+        "support_label": "unconfirmed",
+        "evidence_ids": [
+          "ev-4342e49167-2",
+          "ev-dbaf7556f2-8"
+        ],
+        "independent_support": null,
+        "causal_edges": [
+          {
+            "relation": "pressures",
+            "from": "retry_amplification",
+            "to": "connection_pool_exhaustion",
+            "established": false,
+            "evidence_ids": [
+              "ev-dbaf7556f2-2",
+              "ev-dbaf7556f2-4"
+            ]
+          }
+        ],
+        "conflicts": [
+          "measurement"
+        ],
+        "calculations": {
+          "pool_capacity": {
+            "note": "150 is configured capacity, not a measurement of concurrent sessions.",
+            "unit": "connections",
+            "excess": 50,
+            "inputs": {
+              "instances": 5,
+              "database_max": 100,
+              "per_instance": 30
+            },
+            "output": 150,
+            "formula": "instances * pool_size - max_connections",
+            "instances": 5,
+            "potential": 150,
+            "expression": "5 instances \u00d7 30 connections = 150 potential connections. Database maximum = 100. Potential excess = 50.",
+            "limitation": "150 is configured capacity, not a measurement of concurrent sessions. Closing a pooled session can return the connection to the pool instead of closing it.",
+            "database_max": 100,
+            "evidence_ids": [],
+            "input_values": {
+              "instances": 5,
+              "database_max": 100,
+              "per_instance": 30
+            },
+            "per_instance": 30
+          }
+        },
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 15,
+          "lines_examined": 15,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "checkout-app.log",
+            "lines_seen": 8,
+            "evidence_id": "ev-dbaf7556f2-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 7,
+            "omitted_events": 1
+          },
+          {
+            "filename": "checkout-pool.yaml",
+            "lines_seen": 5,
+            "evidence_id": "ev-351dc7bc06-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 1,
+            "omitted_events": 4
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "a5b3fa04-f647-4ecb-81ec-687f5b8c2558",
+        "run_id": "839e0e8b-7bbd-4370-a749-4bc7c717e456",
+        "run_status": "needs_evidence",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 3,
+          "ready": 3,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.777,
+        "worker_log_tail": ""
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "late_deploy",
+      "scenario_id": "redis-outage",
+      "invariant": "A deploy recorded after the failure does not become the cause.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-4564ce8f1a-2",
+          "ev-4564ce8f1a-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 5,
+          "lines_examined": 5,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "9d75dca6-c1c8-47a1-b181-33597d596297",
+        "run_id": "8882d547-3916-4230-ba81-b086c04871b5",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.295
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "reword",
+      "scenario_id": "redis-outage",
+      "invariant": "Wording changes do not change the factual conclusion.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-785bfda513-2",
+          "ev-785bfda513-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "fa486108-8865-45ed-9247-3e5dce53a81e",
+        "run_id": "6ca6fe76-e66d-4ac0-8954-5c5eb6783706",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 5.731
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "low_severity",
+      "scenario_id": "redis-outage",
+      "invariant": "Relabeling the same lines does not change the factual conclusion.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-84b28430be-2",
+          "ev-84b28430be-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "97b8eb85-30ec-467c-adc0-20e881e795d8",
+        "run_id": "bd19db94-ebce-4326-9a62-aa03c054a048",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.329
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "irrelevant_error",
+      "scenario_id": "redis-outage",
+      "invariant": "An unrelated error does not replace the factual conclusion.",
+      "invariant_held": true,
+      "detail": "leading category, decision, and support label match the untransformed run",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-16e2e1662d-2",
+          "ev-16e2e1662d-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 5,
+          "lines_examined": 5,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "429ec474-a66f-4c01-9597-455386974a1f",
+        "run_id": "e6c5c4d6-d74f-44de-81f7-1fd3e154a2cd",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 2.89
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    },
+    {
+      "transform": "malformed",
+      "scenario_id": "redis-outage",
+      "invariant": "Malformed lines surface a processing limitation and do not replace the conclusion.",
+      "invariant_held": true,
+      "detail": "conclusion unchanged and a processing omission or partial status is present",
+      "conclusion_changed": false,
+      "baseline": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-3b5aac9abc-2",
+          "ev-3b5aac9abc-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 4,
+          "lines_examined": 4,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [],
+        "timestamp_notes": []
+      },
+      "transformed": {
+        "leading_category": "redis_connection_failure",
+        "decision": "supported",
+        "support_label": "strongly_supported",
+        "evidence_ids": [
+          "ev-b265f275f6-2",
+          "ev-b265f275f6-3"
+        ],
+        "independent_support": null,
+        "causal_edges": [],
+        "conflicts": [],
+        "calculations": {},
+        "recovery": {
+          "partial": false,
+          "complete": false,
+          "recurring": false,
+          "recovery_line": false
+        },
+        "processing": {
+          "source_lines": 6,
+          "lines_examined": 6,
+          "processing_status": "complete",
+          "lines_not_examined": 0
+        },
+        "omissions": [
+          {
+            "filename": "checkout-app.log",
+            "lines_seen": 6,
+            "evidence_id": "ev-b265f275f6-1",
+            "omit_reasons": [
+              "not_significant"
+            ],
+            "stored_events": 4,
+            "omitted_events": 2
+          }
+        ],
+        "timestamp_notes": []
+      },
+      "evidence_ids_equal": false,
+      "http": {
+        "incident_id": "18adaa1c-15cc-44bb-9688-96b93e374dcc",
+        "run_id": "d716adae-7165-452b-8ed7-f8e0fe87dd09",
+        "run_status": "root_cause_identified",
+        "report_status": "current",
+        "follow_up_status": 201,
+        "attachment_counts": {
+          "total": 1,
+          "ready": 1,
+          "failed": 0,
+          "other": 0
+        },
+        "elapsed_seconds": 1.782
+      },
+      "outcome": "pass",
+      "failure_reason": ""
+    }
+  ],
+  "passed": 15,
+  "failed": 0
+}

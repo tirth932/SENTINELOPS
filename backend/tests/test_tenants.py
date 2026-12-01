@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 
 import pytest
@@ -13,13 +14,18 @@ from app.main import app
 from app.models import (
     AgentRun,
     AgentTask,
+    AgentToolCall,
+    ApprovalRequest,
     Attachment,
     EvidenceRecord,
     ExtractionJob,
     Incident,
     IncidentEvent,
     Membership,
+    MemoryItem,
     Organization,
+    RemediationPlan,
+    RootCauseHypothesis,
     Runbook,
     Service,
     ServiceDependency,
@@ -27,7 +33,7 @@ from app.models import (
     User,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.integration]
 
 
 def _headers(payload: dict, cookies) -> dict[str, str]:
@@ -48,6 +54,11 @@ async def _wipe(user_id: str) -> None:
             run_ids = list(await session.scalars(select(AgentRun.id).where(AgentRun.org_id == org_id)))
             if run_ids:
                 await session.execute(delete(AgentTask).where(AgentTask.run_id.in_(run_ids)))
+                await session.execute(delete(AgentToolCall).where(AgentToolCall.run_id.in_(run_ids)))
+                await session.execute(delete(ApprovalRequest).where(ApprovalRequest.run_id.in_(run_ids)))
+                await session.execute(delete(MemoryItem).where(MemoryItem.source_run_id.in_(run_ids)))
+                await session.execute(delete(RemediationPlan).where(RemediationPlan.run_id.in_(run_ids)))
+                await session.execute(delete(RootCauseHypothesis).where(RootCauseHypothesis.run_id.in_(run_ids)))
             if incident_ids:
                 await session.execute(delete(EvidenceRecord).where(EvidenceRecord.incident_id.in_(incident_ids)))
                 attachment_ids = list(
@@ -111,6 +122,18 @@ async def _two_organizations(stamp: str, body: dict, users: list[str]) -> None:
             )
             assert upload.status_code == 201, upload.text
             attachment_id = upload.json()["id"]
+            extracted = None
+            for _ in range(40):
+                detail = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_a)
+                assert detail.status_code == 200
+                extracted = next(
+                    (item for item in detail.json().get("attachments") or [] if item["id"] == attachment_id),
+                    None,
+                )
+                if extracted and extracted["status"] in {"ready", "failed"}:
+                    break
+                await asyncio.sleep(0.25)
+            assert extracted and extracted["status"] == "ready", extracted
 
             other_incident = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_b)
             other_file = await client.get(
@@ -122,15 +145,74 @@ async def _two_organizations(stamp: str, body: dict, users: list[str]) -> None:
                 headers=headers_b,
             )
             other_report = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_b)
-            for response in (other_incident, other_file, other_follow, other_report):
+            other_delete = await client.delete(
+                f"/api/v1/incidents/{incident_id}/attachments/{attachment_id}",
+                headers=headers_b,
+            )
+            other_evidence = await client.get("/api/v1/evidence", headers=headers_b)
+            own_file = await client.get(
+                f"/api/v1/incidents/{incident_id}/attachments/{attachment_id}", headers=headers_a
+            )
+            assert own_file.status_code == 200
+            assert "redis connection refused" in own_file.text
+            other_run = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_b)
+            for response in (other_incident, other_file, other_follow, other_report, other_delete, other_run):
                 assert response.status_code == 404, response.text
                 assert response.json()["error"]["code"] == "not_found"
                 assert "Tenant boundary" not in response.text
+                assert "redis connection refused" not in response.text
+            assert other_evidence.status_code == 200
+            assert "redis connection refused" not in other_evidence.text
+            assert incident_id not in other_evidence.text
 
             created_b = await client.post("/api/v1/incidents", json=body, headers=headers_b)
             assert created_b.status_code == 201, created_b.text
             hidden = await client.get(f"/api/v1/incidents/{created_b.json()['id']}", headers=headers_a)
             assert hidden.status_code == 404
+
+            started = await client.post(f"/api/v1/incidents/{incident_id}/investigations", headers=headers_a)
+            assert started.status_code == 202, started.text
+            run_id = started.json()["run_id"]
+            other_by_run = await client.get(f"/api/v1/incidents/{run_id}", headers=headers_b)
+            assert other_by_run.status_code == 404
+            assert run_id not in other_by_run.text
+            assert "Tenant boundary" not in other_by_run.text
+            assert "redis connection refused" not in other_by_run.text
+            question = "Which log line is still missing for this tenant?"
+            finished = None
+            status = None
+            for _ in range(40):
+                detail = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_a)
+                assert detail.status_code == 200
+                status = (detail.json().get("run") or {}).get("status")
+                if status in {
+                    "completed",
+                    "failed",
+                    "cancelled",
+                    "partially_completed",
+                    "root_cause_identified",
+                    "needs_evidence",
+                    "escalated",
+                    "resolved",
+                }:
+                    finished = detail.json()
+                    break
+                await asyncio.sleep(1)
+            assert finished is not None, f"investigation did not finish; last status {status}"
+            asked = await client.post(
+                f"/api/v1/incidents/{incident_id}/questions",
+                json={"question": question},
+                headers=headers_a,
+            )
+            assert asked.status_code == 201, asked.text
+            history = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_a)
+            assert history.status_code == 200
+            assert question in history.text
+            hidden_history = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_b)
+            assert hidden_history.status_code == 404
+            assert question not in hidden_history.text
+            assert "Tenant boundary" not in hidden_history.text
+            assert "redis connection refused" not in hidden_history.text
 
             async with SessionLocal() as session:
                 orgs = []
@@ -143,7 +225,7 @@ async def _two_organizations(stamp: str, body: dict, users: list[str]) -> None:
             if redis is not None:
                 first_count = int(await redis.get(f"rl:incident:{orgs[0]}") or 0)
                 second_count = int(await redis.get(f"rl:incident:{orgs[1]}") or 0)
-                assert first_count == 2
+                assert first_count == 3
                 assert second_count == 1
         finally:
             for user_id in users:

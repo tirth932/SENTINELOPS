@@ -8,7 +8,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from app.config import get_settings
+from app.config import Settings, get_settings
+from app.s3 import S3Client
+
+
+def reject_unsafe_key(key: str) -> None:
+    if not key or key.startswith(("/", "\\")) or Path(key).anchor or Path(key).is_absolute() or ".." in Path(key).parts:
+        raise ValueError("Unsafe object key.")
 
 
 class LocalStorage:
@@ -39,10 +45,48 @@ class LocalStorage:
             path.unlink()
 
     def _path(self, key: str) -> Path:
-        cleaned = Path(key)
-        if cleaned.is_absolute() or ".." in cleaned.parts:
+        reject_unsafe_key(key)
+        root = self.root.resolve()
+        path = (root / key).resolve()
+        if path != root and root not in path.parents:
             raise ValueError("Unsafe object key.")
-        return self.root / cleaned
+        return path
+
+
+class S3Storage:
+    """Same key rules as local storage. Existing local files are not moved."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._client = S3Client(
+            endpoint=settings.storage_s3_endpoint,
+            bucket=settings.storage_s3_bucket,
+            access_key=settings.storage_s3_access_key_id,
+            secret_key=settings.storage_s3_secret_access_key,
+            region=settings.storage_s3_region,
+        )
+
+    def put(self, key: str, data: bytes) -> None:
+        reject_unsafe_key(key)
+        partial = key + ".partial"
+        try:
+            self._client.put(partial, data)
+            self._client.copy(partial, key)
+        except Exception:
+            self._client.delete(partial)
+            raise
+        self._client.delete(partial)
+
+    def get(self, key: str) -> bytes:
+        reject_unsafe_key(key)
+        return self._client.get(key)
+
+    def exists(self, key: str) -> bool:
+        reject_unsafe_key(key)
+        return self._client.exists(key)
+
+    def delete(self, key: str) -> None:
+        reject_unsafe_key(key)
+        self._client.delete(key)
 
 
 def directory_writable(root: str) -> bool:
@@ -57,5 +101,28 @@ def directory_writable(root: str) -> bool:
         return False
 
 
-def get_storage() -> LocalStorage:
-    return LocalStorage(get_settings().upload_dir)
+def storage_available() -> bool:
+    settings = get_settings()
+    if settings.storage_backend == "s3":
+        client = S3Client(
+            endpoint=settings.storage_s3_endpoint,
+            bucket=settings.storage_s3_bucket,
+            access_key=settings.storage_s3_access_key_id,
+            secret_key=settings.storage_s3_secret_access_key,
+            region=settings.storage_s3_region,
+        )
+        try:
+            client.head_bucket()
+            return True
+        except Exception:
+            return False
+        finally:
+            client.close()
+    return directory_writable(settings.upload_dir)
+
+
+def get_storage() -> LocalStorage | S3Storage:
+    settings = get_settings()
+    if settings.storage_backend == "s3":
+        return S3Storage(settings)
+    return LocalStorage(settings.upload_dir)

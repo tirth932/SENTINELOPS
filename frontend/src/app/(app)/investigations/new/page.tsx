@@ -59,6 +59,7 @@ function fieldErrors(error: z.ZodError, values: FormValues): Record<string, stri
 export default function NewInvestigationPage() {
   const router = useRouter();
   const fileInput = useRef<HTMLInputElement>(null);
+  const filesRef = useRef<File[]>([]);
   const focusId = useRef<string | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -75,12 +76,21 @@ export default function NewInvestigationPage() {
   }, [errors, context]);
   const create = useMutation({
     mutationFn: async (values: FormValues) => {
+      const chosen = filesRef.current;
+      for (const file of chosen) {
+        await upload("/uploads/check", file);
+      }
       const created = await api<{ id: string }>("/incidents", {
         method: "POST",
-        body: JSON.stringify({ ...values, attachment_count: files.length, severity: "medium" }),
+        body: JSON.stringify({ ...values, attachment_count: chosen.length, severity: "medium" }),
       });
-      for (const file of files) {
-        await upload(`/incidents/${created.id}/attachments`, file);
+      try {
+        for (const file of chosen) {
+          await upload(`/incidents/${created.id}/attachments`, file);
+        }
+      } catch (error) {
+        await api(`/incidents/${created.id}`, { method: "DELETE" }).catch(() => undefined);
+        throw error;
       }
       return created.id;
     },
@@ -88,7 +98,10 @@ export default function NewInvestigationPage() {
       toast.success("Investigation opened");
       router.push(`/incidents/${id}`);
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => {
+      setErrors((current) => ({ ...current, files: error.message }));
+      toast.error(error.message);
+    },
   });
 
   return (
@@ -142,11 +155,16 @@ export default function NewInvestigationPage() {
             onDragOver={(event) => event.preventDefault()}
             onDrop={(event) => {
               event.preventDefault();
-              setFiles((current) => [...current, ...Array.from(event.dataTransfer.files)]);
+              const next = [...filesRef.current, ...Array.from(event.dataTransfer.files)];
+              filesRef.current = next;
+              setFiles(next);
             }}
             onPaste={(event) => {
               const pasted = Array.from(event.clipboardData.files);
-              if (pasted.length) setFiles((current) => [...current, ...pasted]);
+              if (!pasted.length) return;
+              const next = [...filesRef.current, ...pasted];
+              filesRef.current = next;
+              setFiles(next);
             }}
           >
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -166,7 +184,9 @@ export default function NewInvestigationPage() {
               className="sr-only"
               disabled={create.isPending}
               onChange={(event) => {
-                setFiles((current) => [...current, ...Array.from(event.target.files ?? [])]);
+                const next = [...filesRef.current, ...Array.from(event.target.files ?? [])];
+                filesRef.current = next;
+                setFiles(next);
                 event.target.value = "";
               }}
             />
@@ -175,13 +195,29 @@ export default function NewInvestigationPage() {
                 {files.map((file, index) => (
                   <li key={`${file.name}-${index}`} className="flex items-center justify-between gap-3 text-sm">
                     <span className="min-w-0 truncate">{file.name}</span>
-                    <Button type="button" variant="ghost" size="sm" className="shrink-0" onClick={() => setFiles((current) => current.filter((_, item) => item !== index))}>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={() => {
+                        const next = filesRef.current.filter((_, item) => item !== index);
+                        filesRef.current = next;
+                        setFiles(next);
+                        setErrors((current) => {
+                          const rest = { ...current };
+                          delete rest.files;
+                          return rest;
+                        });
+                      }}
+                    >
                       Remove
                     </Button>
                   </li>
                 ))}
               </ul>
             ) : null}
+            {errors.files ? <FieldError id="files-error" message={errors.files} /> : null}
           </div>
           {context ? (
             <div className="grid gap-4 md:grid-cols-2">

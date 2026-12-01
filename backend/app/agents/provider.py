@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Protocol
 
 from pydantic import BaseModel
@@ -68,11 +69,35 @@ class GroqProvider:
     async def narrate(self, system: str, user: str, *, max_tokens: int | None = None) -> tuple[str, dict]:
         from langchain_core.messages import HumanMessage, SystemMessage
 
-        llm = self._llm if max_tokens is None else self._llm.bind(max_tokens=max_tokens)
-        message = await llm.ainvoke(
-            [SystemMessage(content=system), HumanMessage(content=user)]
-        )
+        started = time.perf_counter()
+        try:
+            llm = self._llm if max_tokens is None else self._llm.bind(max_tokens=max_tokens)
+            message = await llm.ainvoke([SystemMessage(content=system), HumanMessage(content=user)])
+        except Exception as exc:
+            from app.logging import log
+
+            log.warning(
+                "llm_call",
+                provider=self.name,
+                model=self.model,
+                duration_ms=round((time.perf_counter() - started) * 1000, 3),
+                outcome="error",
+                error_category="llm",
+                error_type=exc.__class__.__name__,
+            )
+            raise
         usage = dict(getattr(message, "usage_metadata", None) or {})
+        from app.logging import log
+
+        log.info(
+            "llm_call",
+            provider=self.name,
+            model=self.model,
+            duration_ms=round((time.perf_counter() - started) * 1000, 3),
+            outcome="ok",
+            input_tokens=int(usage.get("input_tokens") or 0),
+            output_tokens=int(usage.get("output_tokens") or 0),
+        )
         return str(message.content or ""), {
             "input_tokens": int(usage.get("input_tokens") or 0),
             "output_tokens": int(usage.get("output_tokens") or 0),

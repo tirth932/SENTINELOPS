@@ -1,0 +1,17 @@
+{
+  "routine_restore_target": "sentinelops_restore",
+  "primary_overwritten": false,
+  "same_host_restore": {
+    "outcome": "pass",
+    "restore_seconds": 5,
+    "public_tables": {"source": 41, "restore": 41},
+    "agent_runs": {"source": 191, "restore": 191}
+  },
+  "checksum_mismatch_unit_test": "download_verified raised and did not create the destination file",
+  "partial_key_rejected": true,
+  "off_host_restore": {
+    "executed": false,
+    "blocker": "No remote bucket is configured, and the MinIO image could not be pulled.",
+    "required": "BACKUP_S3_ENDPOINT, BACKUP_S3_BUCKET, and keys for a bucket that is not this disk. Then python -m app.backup restore into sentinelops_restore."
+  }
+}

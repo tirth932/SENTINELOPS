@@ -1,0 +1,20 @@
+{
+  "command": "backend/.venv/Scripts/python.exe -c describe_upload timings",
+  "exit_code": 0,
+  "max_bytes": 10485760,
+  "small_log": {"filename": "app.log", "status": "accepted", "seconds": 0.000073},
+  "mp4_reject": {
+    "filename": "clip.mp4",
+    "status": "rejected",
+    "message": "That file is not supported. Video and executable content are rejected.",
+    "seconds": 0.000024
+  },
+  "near_10mb": {"filename": "near.log", "status": "accepted", "seconds": 0.005261},
+  "boundary_10mb": {"filename": "boundary.log", "status": "accepted", "seconds": 0.004486},
+  "over_10mb": {
+    "filename": "over.log",
+    "status": "rejected",
+    "message": "Files must be 10 MB or smaller.",
+    "seconds": 0.00536
+  }
+}

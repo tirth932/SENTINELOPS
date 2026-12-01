@@ -117,6 +117,29 @@ export function runOutcomeLabel(status?: string | null, reportStatus?: string | 
   }
 }
 
+export function attachmentStatusLabel(status?: string | null): string {
+  switch (status) {
+    case "uploaded":
+      return "Received";
+    case "processing":
+      return "Extracting";
+    case "ready":
+      return "Ready";
+    case "failed":
+      return "Failed";
+    default:
+      return status ? status.replaceAll("_", " ") : "Unknown";
+  }
+}
+
+export function fileCountText(attachments: { status?: string }[] | undefined): string {
+  const rows = attachments ?? [];
+  const ready = rows.filter((item) => item.status === "ready").length;
+  const failed = rows.filter((item) => item.status === "failed").length;
+  const waiting = rows.filter((item) => item.status === "uploaded" || item.status === "processing").length;
+  return `${rows.length} received, ${ready} processed, ${failed} failed${waiting ? `, ${waiting} still extracting` : ""}.`;
+}
+
 export function processingText(processing?: ProcessingSummary): string {
   const unseen = processing?.lines_not_examined ?? 0;
   if (!processing || unseen <= 0) return "";

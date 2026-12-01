@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from app.agents.report import scrub
@@ -28,6 +29,7 @@ from app.evidence.parsers import (
 )
 from app.evidence.propagate import aware, build_chain, quality_report, read_timeline
 from app.evidence.relate import apply_relations, independent_ids
+from app.evidence.support import cite, snippet
 from app.retrieval.search import hybrid_rank
 
 _INJECTION = re.compile(
@@ -35,7 +37,7 @@ _INJECTION = re.compile(
     re.IGNORECASE,
 )
 
-RULES_VERSION = "evidence-6"
+RULES_VERSION = "evidence-7"
 
 SECTION_KEYS = (
     "overview",
@@ -62,7 +64,13 @@ SECTION_KEYS = (
     "omission_counts",
 )
 
-_NEVER_CONFIRM = {"measurement_mismatch", "suspicious_api_key", "credential_exposure", "data_exfiltration"}
+_NEVER_CONFIRM = {
+    "measurement_mismatch",
+    "suspicious_api_key",
+    "credential_exposure",
+    "data_exfiltration",
+    "authentication_anomaly",
+}
 _SCORE = {"high": 3, "medium": 2, "low": 1}
 _SPECIFICITY = {
     "connection_leak": 10,
@@ -79,6 +87,11 @@ _SPECIFICITY = {
     "credential_exposure": 5,
     "suspicious_api_key": 5,
     "network_failure": 4,
+    "dns_failure": 8,
+    "tcp_connect_failure": 8,
+    "tls_certificate_expired": 8,
+    "storage_latency": 9,
+    "authentication_anomaly": 5,
     "packet_loss": 8,
     "cpu_saturation": 7,
     "lock_contention": 7,
@@ -287,7 +300,18 @@ def analyze_evidence(
         omissions=omissions,
         timestamp_notes=timestamp_notes,
     )
-    claims = _claims(leading, items)
+    recovery = _recovery_observation(signals, timeline_reading)
+    claims = _material_claims(
+        leading,
+        items,
+        timeline=timeline,
+        chain=chain,
+        recovery=recovery,
+        recommendations=recommendations,
+        conflicts=conflicts,
+        calculations=calculations,
+        signals=signals,
+    )
     duration_ms = int((time.perf_counter() - started) * 1000)
     fingerprint = _fingerprint(items)
     fingerprint["support_label"] = leading["details"].get("support_label") or ""
@@ -318,6 +342,7 @@ def analyze_evidence(
         "fingerprint": fingerprint,
         "selection": _selection_summary(evidence),
         "processing": _processing_summary(evidence),
+        "recovery_observation": recovery,
         "usage": {"input_tokens": 0, "output_tokens": 0, "estimated_cost_usd": 0.0},
     }
 
@@ -378,6 +403,32 @@ def _selection_summary(evidence: list[dict]) -> dict[str, Any] | None:
         "omitted": omitted,
         "duplicate_copies_omitted": copies,
         "reasons": sorted(reasons),
+    }
+
+
+def _recovery_observation(signals: list[dict], timeline_reading: list[str]) -> dict[str, Any]:
+    """Say what recovery lines show. A recovery line is not a cause and is not full restoration."""
+
+    recovered = [signal for signal in signals if signal.get("kind") == "recovered" and aware(str(signal.get("timestamp") or ""))]
+    later_kinds = {"error", "network", "redis_down", "dns_failure", "tcp_connect", "tls_expired", "oom", "too_many_connections"}
+    recurring = False
+    if recovered:
+        first = min(recovered, key=lambda signal: aware(str(signal.get("timestamp") or "")) or datetime.min.replace(tzinfo=UTC))
+        start = aware(str(first.get("timestamp") or ""))
+        for signal in signals:
+            if signal.get("kind") not in later_kinds:
+                continue
+            moment = aware(str(signal.get("timestamp") or ""))
+            if start is not None and moment is not None and moment > start:
+                recurring = True
+                break
+    reading = " ".join(timeline_reading).lower()
+    partial = "partial" in reading
+    return {
+        "recovery_line": bool(recovered),
+        "partial": partial,
+        "recurring": recurring,
+        "complete": bool(recovered) and not recurring and not partial,
     }
 
 
@@ -577,6 +628,8 @@ def _numbers(text: str) -> dict[str, int]:
         "workers": r"worker_count\s*[:=]\s*(\d+)",
         "request_rate": r"request_rate\s*[:=]\s*(\d+)",
         "cpu": r"cpu_(?:used_)?percent\s*[:=]\s*(\d+)",
+        "io_wait": r"io_wait_percent\s*[:=]\s*(\d+)",
+        "disk_latency_ms": r"disk_latency_ms\s*[:=]\s*(\d+)",
         "bytes_sent": r"bytes_sent\s*[:=]\s*(\d+)",
         "errors": r"(?<![a-z_])errors\s*[:=]\s*(\d+)",
         "requests": r"(?<![a-z_])requests\s*[:=]\s*(\d+)",
@@ -666,6 +719,16 @@ def _signals(item: dict) -> list[dict]:
     if re.search(r"network is unreachable|no route to host|name or service not known|temporary failure in name resolution|i/o timeout", lowered):
         if "redis" not in lowered:
             add("network", text)
+    if re.search(r"temporary failure in name resolution|name or service not known|nxdomain|dns lookup failed", lowered):
+        add("dns_failure", text)
+    if "redis" not in lowered and re.search(r"connection timed out|tcp connect timeout|etimedout|connect timeout", lowered):
+        add("tcp_connect", text)
+    if re.search(r"certificate has expired|certificate expired|x509: certificate|tls handshake", lowered):
+        add("tls_expired", text)
+    if numbers.get("io_wait") is not None or numbers.get("disk_latency_ms") is not None or re.search(
+        r"iowait|io wait", lowered
+    ):
+        add("storage_latency", text)
     if numbers.get("pool_used") is not None and numbers.get("pool_max") is not None:
         add("app_pool", text, sample=numbers)
     if numbers.get("active_connections") is not None:
@@ -1101,11 +1164,94 @@ def _hypotheses(
                 reject=["The full filesystem is unrelated to the service's data volume."],
             )
         )
+    if grouped.get("dns_failure"):
+        support = _ids(grouped["dns_failure"])
+        built.append(
+            _hypothesis(
+                "dns_failure",
+                "The cited lines are DNS resolution failures. They are not TCP connect timeouts and not an application deadline.",
+                support,
+                classification="observed",
+                confidence="high" if len(support) >= 2 else "medium",
+                reason="Name resolution failed in the cited lines. The hop is the resolver, not a later TCP timeout.",
+                assumptions=["The name in the log is one the service must resolve."],
+                tests=["Compare resolver answers for that name at the cited timestamp."],
+                confirm=["The name does not resolve from the failing host at that time."],
+                reject=["The name resolves and the failure is a TCP or application timeout."],
+            )
+        )
+    if grouped.get("tcp_connect"):
+        support = _ids(grouped["tcp_connect"])
+        built.append(
+            _hypothesis(
+                "tcp_connect_failure",
+                "The cited lines are TCP connect timeouts. DNS text is not in these lines, and they are not an application status 504.",
+                support,
+                classification="observed",
+                confidence="high" if len(support) >= 2 else "medium",
+                reason="The connect timeout is quoted from stored evidence.",
+                assumptions=["The address is a dependency of the failing request."],
+                tests=["Check whether the address accepts TCP at the cited time."],
+                confirm=["TCP to that address times out while DNS for its name still resolves."],
+                reject=["The address accepts TCP and the error is an application timeout."],
+            )
+        )
+    if grouped.get("tls_expired"):
+        support = _ids(grouped["tls_expired"])
+        built.append(
+            _hypothesis(
+                "tls_certificate_expired",
+                "The cited lines report a certificate expiry or a TLS handshake failure. That is not the same failure as an application timeout.",
+                support,
+                classification="observed",
+                confidence="high" if len(support) >= 2 else "medium",
+                reason="Certificate or handshake text is in the cited lines.",
+                assumptions=["The certificate is the one presented to the failing client."],
+                tests=["Read the certificate not-after time from the cited endpoint."],
+                confirm=["The handshake fails until the certificate is renewed, then succeeds."],
+                reject=["The certificate is still valid and the error is a TCP or DNS failure."],
+            )
+        )
+    if grouped.get("storage_latency"):
+        support = _ids(grouped["storage_latency"])
+        waits = [item["numbers"].get("io_wait") for item in grouped["storage_latency"] if item["numbers"].get("io_wait") is not None]
+        latencies = [
+            item["numbers"].get("disk_latency_ms")
+            for item in grouped["storage_latency"]
+            if item["numbers"].get("disk_latency_ms") is not None
+        ]
+        detail = "Cited lines report storage wait or disk latency. That is not a connection-count saturation by itself."
+        if waits:
+            detail = f"I/O wait reached {waits[-1]} percent. " + detail
+        if latencies:
+            detail = f"Disk latency reached {latencies[-1]} ms. " + detail
+        built.append(
+            _hypothesis(
+                "storage_latency",
+                detail,
+                support,
+                classification="observed",
+                confidence="high" if len(support) >= 2 else "medium",
+                reason="The storage measurement is in the cited lines. Connection capacity was not substituted for it.",
+                assumptions=["The volume in the sample is the one the slow queries read."],
+                tests=["Compare disk latency with pg_stat_activity wait events at the same timestamp."],
+                confirm=["Queries wait on I/O while connection counts stay under the database maximum."],
+                reject=["Disk latency stays low and sessions are refused because the pool is full."],
+            )
+        )
     if grouped.get("network"):
+        dns_present = bool(grouped.get("dns_failure"))
+        tcp_present = bool(grouped.get("tcp_connect"))
+        kind_note = ""
+        if dns_present and tcp_present:
+            kind_note = " Both DNS and TCP connect failures are cited, so they stay separate observations."
+        elif dns_present:
+            kind_note = " At least one cited line is a DNS failure. A route or I/O timeout on another line is not the same hop."
         built.append(
             _hypothesis(
                 "network_failure",
-                "The cited errors are reachability failures: route, DNS, or I/O timeout. Which hop failed is not identified.",
+                "The cited errors are reachability failures: route, DNS, or I/O timeout. Which hop failed is not identified."
+                + kind_note,
                 _ids(grouped["network"]),
                 classification="observed",
                 confidence="high" if len(_ids(grouped["network"])) >= 2 else "low",
@@ -1114,6 +1260,28 @@ def _hypotheses(
                 tests=["Check routes, DNS, and security groups for that destination at that time."],
                 confirm=["Packets or DNS lookups fail at the same timestamp."],
                 reject=["The destination answers and the error is local to the process."],
+            )
+        )
+    auth_only = (
+        grouped.get("auth_failure")
+        and not grouped.get("api_key")
+        and not grouped.get("new_location_login")
+        and not grouped.get("privilege")
+    )
+    if auth_only:
+        support = _ids(grouped["auth_failure"])
+        built.append(
+            _hypothesis(
+                "authentication_anomaly",
+                "Repeated authentication failures are cited next to ordinary successful activity. This is not labeled an attack, and it is not a confirmed compromise.",
+                support,
+                classification="hypothesis",
+                confidence="medium" if len(support) >= 2 else "low",
+                reason="Authentication failed in the cited lines. Intent, source, and a stolen credential are not established.",
+                assumptions=["The failures are not an already-known client rollout."],
+                tests=["Compare the failing accounts with their normal success rate and source addresses."],
+                confirm=["The account owner does not recognize the failures."],
+                reject=["The failures come from an expired integration the team already rotated."],
             )
         )
     if conflicts:
@@ -1514,6 +1682,31 @@ def _recommendations(leading: dict, calculations: dict) -> list[dict]:
             "Opening a wide network rule to test can expose a port that should stay closed.",
             "The same destination answers from the failing host.",
         ),
+        "dns_failure": (
+            "Check the cited name at the resolver used by the failing host before changing routes.",
+            "Changing a route does not fix a name that does not resolve.",
+            "The cited name resolves from the failing host.",
+        ),
+        "tcp_connect_failure": (
+            "Check TCP to the cited address after confirming the name resolves.",
+            "A security-group change can open a port that should stay closed.",
+            "The cited address accepts a TCP connection.",
+        ),
+        "tls_certificate_expired": (
+            "Read the cited certificate's not-after time before changing application timeouts.",
+            "Installing the wrong certificate can break clients that trusted the previous one.",
+            "The handshake succeeds after renewal and the cited clients stop failing.",
+        ),
+        "storage_latency": (
+            "Compare disk latency and I/O wait with the cited queries before changing the connection pool.",
+            "Raising pool size while the disk is slow can increase the number of waiting queries.",
+            "Query time falls when disk latency falls, without a change in connection count.",
+        ),
+        "authentication_anomaly": (
+            "Review the cited accounts with their owners before disabling them.",
+            "Disabling a live account locks out the owner.",
+            "The owner recognizes the failures, or the failures stop after a credential the owner rotates.",
+        ),
         "measurement_mismatch": (
             "Collect the pg_stat_activity snapshot named in the evidence request before changing pool settings.",
             "Changing the pool to match one of the two numbers can make the other source worse.",
@@ -1584,14 +1777,19 @@ def _recommendations(leading: dict, calculations: dict) -> list[dict]:
     ]
 
 
-def _claims(leading: dict, items: list[dict] | None = None) -> list[dict]:
-    claims = []
-    classification = leading["details"]["classification"]
-    calculation = leading["details"].get("calculation")
-    text = leading["description"]
-    by_id = {item.get("id"): item for item in items or []}
+def _claim_support(classification: str, calculation: dict | None) -> str:
+    if calculation:
+        return "calculated"
+    if classification == "observed":
+        return "observed"
+    if classification in {"inference", "derived"}:
+        return "inferred"
+    return "unconfirmed"
+
+
+def _sources(ids: list[str], by_id: dict) -> list[dict]:
     sources = []
-    for evidence_id in leading["supporting"]:
+    for evidence_id in ids:
         item = by_id.get(evidence_id) or {}
         attrs = item.get("attributes") or {}
         sources.append(
@@ -1601,16 +1799,184 @@ def _claims(leading: dict, items: list[dict] | None = None) -> list[dict]:
                 "location": item.get("source_ref") or (f"line {attrs['line']}" if attrs.get("line") else ""),
             }
         )
-    claim: dict[str, Any] = {
-        "text": text,
-        "evidence_ids": list(leading["supporting"]),
-        "classification": "derived" if calculation else classification if classification in {"observed", "derived", "inference", "hypothesis", "missing"} else "inference",
-        "sources": sources,
-    }
+    return sources
+
+
+def _anchors(ids: list[str], by_id: dict) -> list[dict]:
+    anchors = []
+    for evidence_id in ids:
+        item = by_id.get(evidence_id) or {}
+        span = snippet(str(item.get("content") or ""))
+        if span:
+            anchors.append({"evidence_id": evidence_id, "span": span})
+    return anchors
+
+
+def _material_claims(
+    leading: dict,
+    items: list[dict] | None,
+    *,
+    timeline: list[dict],
+    chain: list[dict],
+    recovery: dict,
+    recommendations: list[dict],
+    conflicts: list[dict],
+    calculations: dict,
+    signals: list[dict],
+) -> list[dict]:
+    """Material claims only. Narration is not split into one claim per sentence."""
+
+    by_id = {item.get("id"): item for item in items or [] if item.get("id")}
+    recorded = {str(evidence_id) for conflict in conflicts or [] for evidence_id in conflict.get("evidence_ids") or []}
+    claims: list[dict] = []
+
+    def add(claim: dict) -> None:
+        claim["claim_id"] = f"cl-{len(claims) + 1}"
+        claims.append(claim)
+
+    classification = leading["details"]["classification"]
+    if classification not in {"observed", "derived", "inference", "hypothesis", "missing"}:
+        classification = "inference"
+    calculation = leading["details"].get("calculation")
     if calculation:
-        claim["classification"] = "derived"
-        claim["calculation"] = calculation
-    claims.append(claim)
+        classification = "derived"
+    support = _claim_support(classification, calculation if isinstance(calculation, dict) else None)
+    kind = "security" if leading.get("category") in {"authentication_anomaly", "suspicious_api_key", "credential_exposure"} else "root_cause"
+    if kind == "security" and support == "observed":
+        support = "inferred"
+        classification = "inference"
+    ids = [evidence_id for evidence_id in leading.get("supporting") or [] if evidence_id in by_id]
+    if ids:
+        rows = [by_id[evidence_id] for evidence_id in ids]
+        root: dict[str, Any] = {
+            "claim_type": kind,
+            "text": cite(leading["description"], rows),
+            "evidence_ids": ids,
+            "contradicting_ids": [str(item) for item in leading.get("contradicting") or [] if str(item) in recorded],
+            "support": support,
+            "classification": classification,
+            "sources": _sources(ids, by_id),
+            "anchors": _anchors(ids, by_id),
+        }
+        if isinstance(calculation, dict):
+            root["calculation"] = calculation
+        add(root)
+
+    if timeline:
+        chosen: list[str] = []
+        for event in (timeline[0], timeline[-1]):
+            evidence_id = str(event.get("evidence_id") or "")
+            if evidence_id in by_id and evidence_id not in chosen:
+                chosen.append(evidence_id)
+        if chosen:
+            unknown = any(not event.get("timezone_known") for event in timeline)
+            rows = [by_id[evidence_id] for evidence_id in chosen]
+            if unknown:
+                text = cite("A timeline timestamp has timezone unknown and stays unknown.", rows)
+                timeline_support = "unconfirmed"
+                timeline_class = "hypothesis"
+            else:
+                text = cite(f"Timeline: {timeline[0]['summary']}", rows)
+                timeline_support = "observed"
+                timeline_class = "observed"
+            add(
+                {
+                    "claim_type": "timeline",
+                    "text": text,
+                    "evidence_ids": chosen,
+                    "contradicting_ids": [],
+                    "support": timeline_support,
+                    "classification": timeline_class,
+                    "sources": _sources(chosen, by_id),
+                    "anchors": _anchors(chosen, by_id),
+                }
+            )
+
+    for edge in chain or []:
+        edge_ids = [evidence_id for evidence_id in edge.get("evidence_ids") or [] if evidence_id in by_id]
+        if len(edge_ids) < 2 or edge.get("established") is True:
+            continue
+        rows = [by_id[evidence_id] for evidence_id in edge_ids]
+        statement = str(edge.get("limit") or "An inferred relationship. It is not established from time order alone.")
+        add(
+            {
+                "claim_type": "causal",
+                "text": cite(statement, rows),
+                "evidence_ids": edge_ids,
+                "contradicting_ids": [],
+                "support": "inferred",
+                "classification": "inference",
+                "sources": _sources(edge_ids, by_id),
+                "anchors": _anchors(edge_ids, by_id),
+            }
+        )
+
+    pool = calculations.get("pool_capacity") if isinstance(calculations, dict) else None
+    if isinstance(pool, dict) and pool.get("potential") is not None:
+        config_ids: list[str] = []
+        for signal in signals or []:
+            evidence_id = str(signal.get("evidence_id") or "")
+            if signal.get("kind") == "pool_config" and evidence_id in by_id and evidence_id not in config_ids:
+                config_ids.append(evidence_id)
+        if config_ids:
+            rows = [by_id[evidence_id] for evidence_id in config_ids]
+            statement = (
+                f"Configured capacity is {pool.get('potential')}. "
+                f"The database maximum is {pool.get('database_max')}. "
+                f"{pool.get('expression') or ''} {pool.get('potential')} is configured capacity, not a measurement."
+            )
+            add(
+                {
+                    "claim_type": "calculation",
+                    "text": cite(statement, rows),
+                    "evidence_ids": config_ids,
+                    "contradicting_ids": [],
+                    "support": "calculated",
+                    "classification": "derived",
+                    "calculation": pool,
+                    "sources": _sources(config_ids, by_id),
+                    "anchors": _anchors(config_ids, by_id),
+                }
+            )
+
+    recovered = [signal for signal in signals or [] if signal.get("kind") == "recovered" and signal.get("evidence_id") in by_id]
+    if recovered:
+        evidence_id = recovered[0]["evidence_id"]
+        rows = [by_id[evidence_id]]
+        if recovery.get("complete") is True:
+            statement = "A recovery line was cited and no later failure was stored."
+        elif recovery.get("recurring"):
+            statement = "A recovery line was cited and a later failure was stored. Recovery is not complete."
+        else:
+            statement = "A recovery line was cited. It is not treated as full restoration."
+        add(
+            {
+                "claim_type": "recovery",
+                "text": cite(statement, rows),
+                "evidence_ids": [evidence_id],
+                "contradicting_ids": [],
+                "support": "observed",
+                "classification": "observed",
+                "sources": _sources([evidence_id], by_id),
+                "anchors": _anchors([evidence_id], by_id),
+            }
+        )
+
+    if recommendations and ids:
+        evidence_id = ids[0]
+        statement = recommendations[0]["description"] + " This recommendation is not an observed fact."
+        add(
+            {
+                "claim_type": "recommendation",
+                "text": cite(statement, [by_id[evidence_id]]),
+                "evidence_ids": [evidence_id],
+                "contradicting_ids": [],
+                "support": "unconfirmed",
+                "classification": "hypothesis",
+                "sources": _sources([evidence_id], by_id),
+                "anchors": _anchors([evidence_id], by_id),
+            }
+        )
     return claims
 
 
@@ -1709,7 +2075,7 @@ def augment_plan(plan: list[str], evidence: list[dict]) -> list[str]:
     extra: list[str] = []
     if re.search(r"connection|postgres|deadlock|slow query|pool_size|max_connections|idle", blob):
         extra.append("database_analyst")
-    if re.search(r"oom|crashloop|disk|no space|replica|unreachable|no route|memory_mb", blob):
+    if re.search(r"oom|crashloop|disk|no space|replica|unreachable|no route|memory_mb|certificate|iowait|io_wait|dns lookup|name resolution", blob):
         extra.append("infrastructure_analyst")
     if re.search(r"unauthorized|api key|failed login|privilege|granted admin", blob):
         extra.append("security_analyst")

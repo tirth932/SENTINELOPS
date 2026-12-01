@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
@@ -14,7 +15,15 @@ from app.api.v1.routes import router
 from app.config import get_settings
 from app.db import SessionLocal
 from app.errors import AppError
-from app.logging import log, new_request_id, request_id_var, service_var, setup_logging
+from app.logging import (
+    correlation_id_var,
+    log,
+    new_request_id,
+    request_id_var,
+    service_var,
+    setup_logging,
+)
+from app.metrics import dec_active, inc_active, observe_http
 
 
 def _migrate() -> None:
@@ -47,9 +56,6 @@ async def lifespan(app: FastAPI):
     service_var.set("sentinelops-api")
     settings = get_settings()
     await apply_migrations()
-    from app.services.runs import sweep_stuck_runs
-
-    await sweep_stuck_runs()
     import redis.asyncio as redis
     from arq import create_pool
     from arq.connections import RedisSettings
@@ -71,6 +77,13 @@ async def lifespan(app: FastAPI):
         log.warning("redis_unavailable", error_category="redis", error_type=exc.__class__.__name__)
         if app.state.redis is None and client is not None:
             await client.aclose()
+    try:
+        from app.services.runs import close_checkpointer, recover_stuck_runs
+
+        await recover_stuck_runs(app.state.arq)
+        await close_checkpointer()
+    except Exception as exc:  # noqa: BLE001 — a recovery failure must not stop the API
+        log.warning("recovery_failed", error_category="worker", error_type=exc.__class__.__name__)
     if settings.seed_demo and settings.app_env != "production":
         from app.seed import seed
 
@@ -112,13 +125,28 @@ app.include_router(router)
 @app.middleware("http")
 async def request_ids(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or new_request_id()
+    correlation_id = request.headers.get("x-correlation-id") or request_id
     token = request_id_var.set(request_id)
+    correlation_token = correlation_id_var.set(correlation_id)
     service_var.set("sentinelops-api")
+    started = time.perf_counter()
+    status_code = 500
+    inc_active()
+    response = None
     try:
         response = await call_next(request)
+        status_code = response.status_code
+    except Exception:
+        observe_http(status_code, time.perf_counter() - started)
+        raise
+    else:
+        observe_http(status_code, time.perf_counter() - started)
     finally:
+        dec_active()
         request_id_var.reset(token)
+        correlation_id_var.reset(correlation_token)
     response.headers["x-request-id"] = request_id
+    response.headers["x-correlation-id"] = correlation_id
     return response
 
 

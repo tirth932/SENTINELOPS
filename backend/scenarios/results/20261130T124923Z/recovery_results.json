@@ -1,0 +1,15 @@
+{
+  "command": "bash ops/test_checkpoint_resume.sh",
+  "run_id": "395bf1c2-4823-43c1-97c7-86883519317b",
+  "incident_id": "5de6fdda-81b9-40a5-aa61-87a018bfef0f",
+  "checkpoint_pending_while_running": true,
+  "checkpoint_tables": "checkpoint_migrations,checkpoints,checkpoint_blobs,checkpoint_writes",
+  "open_idle_transactions": 0,
+  "recovery_log": "resumed: 1, cancelled: 0, kept: 0, requeued: 0, attachments: 0, event: runs_recovered",
+  "resumed_once": true,
+  "final_status": "needs_evidence",
+  "agent_runs": 1,
+  "reports": 1,
+  "duplicated_specialist_tasks": 0,
+  "outcome": "pass"
+}

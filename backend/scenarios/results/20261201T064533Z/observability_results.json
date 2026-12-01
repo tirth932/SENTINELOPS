@@ -1,0 +1,22 @@
+{
+  "structured_logs": {
+    "version": true,
+    "git_sha": true,
+    "correlation_id": true,
+    "redaction": "unchanged"
+  },
+  "proxy_request_id": "frontend/src/app/api/v1/[...path]/route.ts sets x-request-id and x-correlation-id",
+  "worker_traceparent": "ARQ jobs accept a traceparent argument",
+  "health": {"status": "ok", "version": "0.1.0", "git_sha": "unknown", "environment": "development"},
+  "ready": {"status": "ready", "database": true, "redis": true, "storage": true},
+  "diagnostics_without_session": 401,
+  "metrics_sample": {
+    "http_2xx_buckets_match_count": true,
+    "worker_up": 1,
+    "redis_up": 1,
+    "storage_up": 1,
+    "queue_depth": 0,
+    "process_rss_bytes": 163987456
+  },
+  "otel": "FastAPI instrumentation still runs only when OTEL_ENABLED=true. No collector was added."
+}

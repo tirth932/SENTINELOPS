@@ -1,0 +1,38 @@
+# Local edit workflow. The runtime Compose file does not bind-mount source.
+# Usage: docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+services:
+  api:
+    build:
+      target: dev
+    user: root
+    entrypoint: []
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      PYTHONPATH: /app
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/tests:/app/tests
+      - ./backend/scenarios:/app/scenarios
+      - ./backend/alembic:/app/alembic
+      - ./backend/alembic.ini:/app/alembic.ini
+      - ./backend/var/uploads:/data/uploads
+  worker:
+    build:
+      target: dev
+    user: root
+    entrypoint: []
+    environment:
+      PYTHONPATH: /app
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/scenarios:/app/scenarios
+      - ./backend/var/uploads:/data/uploads
+  mcp:
+    build:
+      target: dev
+    user: root
+    entrypoint: []
+    environment:
+      PYTHONPATH: /app
+    volumes:
+      - ./backend/app:/app/app

@@ -1,0 +1,18 @@
+{
+  "command": "docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps -e DATABASE_URL=postgresql+asyncpg://sentinel:sentinel@postgres:5432/sentinelops -e REDIS_URL=redis://:sentinelops-dev@redis:6379/0 -e LLM_PROVIDER=deterministic api pytest -q --tb=line -rs -m integration",
+  "postgres_published": false,
+  "passed": 14,
+  "failed": 0,
+  "skipped": 0,
+  "deselected": 134,
+  "seconds": 43.77,
+  "exit_code": 0,
+  "includes": [
+    "tests/test_tenants.py",
+    "tests/test_uploads.py::test_rejected_http_upload_leaves_no_attachment_or_job",
+    "tests/test_rate_limit_redis.py live Redis tests",
+    "tests/test_rate_limit_processes.py",
+    "tests/test_migrations.py",
+    "tests/test_operations.py upload test"
+  ]
+}

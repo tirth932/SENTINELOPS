@@ -1,0 +1,20 @@
+{
+  "secret_scan": "passed",
+  "pip_audit": "No known vulnerabilities found",
+  "pnpm_audit": "not run in this session",
+  "image_vulnerability_scan": "not run. Trivy is in the workflow and was not executed here.",
+  "container": {
+    "runtime_uid_rechecked": false,
+    "compose_no_new_privileges": true,
+    "api_mem_limit": "1g",
+    "worker_mem_limit": "1g",
+    "mcp_mem_limit": "512m",
+    "read_only_root": false,
+    "reason": "The entrypoint still prepares /data/uploads as root, then the runtime server is uid 10001. This session's stack used the dev overlay, which runs as root."
+  },
+  "diagnostics_unauthenticated": 401,
+  "metrics_labels": "status class, job outcome, investigation outcome. No user, incident, request, or organization id.",
+  "tenant_storage_test": "passed in tests/test_production.py",
+  "upload_sniffing": "unchanged. Integration and unit upload tests passed.",
+  "production_plaintext_s3_rejected": "passed"
+}

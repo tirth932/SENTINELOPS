@@ -1,0 +1,20 @@
+{
+  "github_actions_executed": false,
+  "gh_cli": "not installed",
+  "run_url": null,
+  "workflow_syntax": "docker compose config exited 0. Workflow YAML was edited and not submitted to GitHub.",
+  "local_equivalents": {
+    "ruff": "passed (app tests scenarios)",
+    "mypy": "passed, 69 files",
+    "unit_pytest": "146 passed, 14 deselected",
+    "integration_pytest": "14 passed, 146 deselected, 0 skipped",
+    "pip_audit": "No known vulnerabilities found",
+    "secret_scan": "ops/scan_secrets.py passed",
+    "frontend_tsc_eslint_vitest_build": "passed. Vitest 37. Next.js 16.4.6 production build.",
+    "compose_config": "passed",
+    "image_build_and_trivy": "not run in this session",
+    "playwright_full": "first run 37 passed, 3 failed on timeouts; isolated rerun of those cases passed"
+  },
+  "production_deploy": false,
+  "note": "A local command is not a GitHub Actions run."
+}

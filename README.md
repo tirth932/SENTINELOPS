@@ -45,8 +45,12 @@ Open http://localhost:3000 and sign in with the seeded account:
 Backend unit tests do not need a running database:
 
 ```bash
-docker compose run --rm --no-deps -e PYTHONPATH=/app api pytest -q
+cd backend
+python -m pip install -e ".[dev]"
+pytest -q
 ```
+
+The runtime image does not contain pytest. For an in-container run, use `docker compose -f docker-compose.yml -f docker-compose.dev.yml`.
 
 Frontend:
 

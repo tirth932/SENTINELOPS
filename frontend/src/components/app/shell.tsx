@@ -210,8 +210,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
                 >
                   <Icon size={16} />
                   <span className={cn("min-w-0 flex-1 truncate", collapsed && "lg:sr-only")}>{link.label}</span>
-                  {badge > 0 ? <span className={cn("rounded-full bg-elevated px-1.5 text-[10px]", collapsed && "lg:sr-only")}>{badge}</span> : null}
-                  {approval > 0 ? <span className={cn("rounded-full bg-approval px-1.5 text-[10px] text-white", collapsed && "lg:sr-only")}>{approval}</span> : null}
+                  {badge > 0 ? <span aria-hidden="true" className={cn("rounded-full bg-elevated px-1.5 text-[10px]", collapsed && "lg:sr-only")}>{badge}</span> : null}
+                  {approval > 0 ? <span aria-hidden="true" className={cn("rounded-full bg-approval px-1.5 text-[10px] text-white", collapsed && "lg:sr-only")}>{approval}</span> : null}
                 </Link>
               );
             })}

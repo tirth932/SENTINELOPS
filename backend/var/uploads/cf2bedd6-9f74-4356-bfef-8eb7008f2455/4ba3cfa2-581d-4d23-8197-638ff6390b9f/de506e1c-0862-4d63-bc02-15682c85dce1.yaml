@@ -1,0 +1,4 @@
+service: checkout
+instances: 2
+pool_size: 10
+max_connections: 200

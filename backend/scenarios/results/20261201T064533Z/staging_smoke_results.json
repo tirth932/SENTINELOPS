@@ -1,0 +1,15 @@
+{
+  "executed": false,
+  "blocker": "environmental",
+  "reason": "No staging host, registry login, or Vercel project is configured on this machine.",
+  "frontend": "frontend/vercel.json builds Next.js with pnpm. API_INTERNAL_URL is not set to a deployed API.",
+  "backend": "Docker Compose on this workstation. The API and worker are long-running processes.",
+  "commands_not_run": [
+    "docker build --target runtime -t sentinelops-api:<git-sha> --build-arg GIT_SHA=<git-sha> backend",
+    "docker push ghcr.io/<owner>/sentinelops-api:<git-sha>",
+    "docker compose -f docker-compose.yml up -d postgres redis api worker",
+    "curl -fsS https://<staging-api>/api/v1/health",
+    "curl -fsS https://<staging-api>/api/v1/ready"
+  ],
+  "customer_data_used": false
+}

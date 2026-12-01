@@ -1,0 +1,18 @@
+{
+  "command": "bash ops/test_backup_copy.sh",
+  "destination": "another directory on the same host",
+  "separate_disk": false,
+  "remote_storage": false,
+  "note": "BACKUP_COPY_DIR is /tmp/sentinelops-backup-copy inside the Postgres container. That directory is on this machine. It is not a separate disk and it is not remote storage.",
+  "dump_dir": "/tmp/sentinelops-backup",
+  "copy_dir": "/tmp/sentinelops-backup-copy",
+  "copy_sha256": "e0c8eb84b1b33aaeb04dc102507714d8115a968fa9541731bcc963db255aa1fa",
+  "copy_seconds": 1,
+  "restore_seconds": 22,
+  "source_database": "sentinelops",
+  "restore_database": "sentinelops_restore",
+  "source_left_in_place": true,
+  "public_tables": {"source": 41, "restore": 41},
+  "agent_runs": {"source": 92, "restore": 92},
+  "outcome": "pass"
+}

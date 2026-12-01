@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from app.errors import RateLimitError
+from app.metrics import record_rate_limit
 
 
 class MemoryRateLimiter:
@@ -22,6 +23,7 @@ class MemoryRateLimiter:
         if len(recent) >= limit:
             oldest = min(recent) if recent else now
             retry_after = max(1, int(window_seconds - (now - oldest)) + 1)
+            record_rate_limit()
             raise RateLimitError("Too many attempts. Wait a minute and try again.", retry_after=retry_after)
         recent.append(now)
         self._hits[key] = recent
@@ -50,6 +52,7 @@ async def enforce_limit(redis, key: str, limit: int, window_seconds: int) -> Non
         count = int(count)
         ttl = max(1, int(ttl))
         if count > limit:
+            record_rate_limit()
             raise RateLimitError("Too many attempts. Wait a minute and try again.", retry_after=ttl)
     except RateLimitError:
         raise

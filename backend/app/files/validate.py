@@ -1,4 +1,4 @@
-"""Allowlisted uploads. Browser MIME types are not trusted."""
+"""Allowlisted uploads. The filename and the browser MIME type are not trusted."""
 
 from __future__ import annotations
 
@@ -14,6 +14,29 @@ DOC_EXTENSIONS = {".pdf", ".docx"}
 ALLOWED = TEXT_EXTENSIONS | IMAGE_EXTENSIONS | DOC_EXTENSIONS
 
 _NAME = re.compile(r"[^A-Za-z0-9._-]+")
+_MEDIA = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".pdf": "application/pdf",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".json": "application/json",
+    ".csv": "text/csv",
+    ".yaml": "application/yaml",
+    ".yml": "application/yaml",
+    ".log": "text/plain",
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+}
+_SIGNATURE = {
+    ".jpg": "jpeg",
+    ".jpeg": "jpeg",
+    ".png": "png",
+    ".webp": "webp",
+    ".pdf": "pdf",
+    ".docx": "zip",
+}
 
 
 class UploadRejected(AppError):
@@ -37,8 +60,6 @@ def sha256(data: bytes) -> str:
 
 
 def _looks_like_text(data: bytes) -> bool:
-    if data.startswith((b"MZ", b"\x7fELF", b"PK\x03\x04")):
-        return False
     if b"\x00" in data[:4096]:
         return False
     try:
@@ -48,39 +69,85 @@ def _looks_like_text(data: bytes) -> bool:
     return True
 
 
-def validate_upload(filename: str, data: bytes) -> tuple[str, str]:
+def sniff(data: bytes) -> str:
+    """Classify bytes. A renamed file cannot hide video or an executable."""
+
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if len(data) >= 12 and data.startswith(b"RIFF") and data[8:12] == b"WEBP":
+        return "webp"
+    if data.startswith(b"%PDF"):
+        return "pdf"
+    if data.startswith(b"PK\x03\x04"):
+        return "zip"
+    if data.startswith((b"MZ", b"\x7fELF")):
+        return "executable"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        return "mp4"
+    if _looks_like_text(data):
+        return "text"
+    return "binary"
+
+
+def validate_upload(filename: str, data: bytes, content_type: str | None = None) -> tuple[str, str]:
+    del content_type
     if not data:
         raise UploadRejected("The file is empty.")
     if len(data) > MAX_BYTES:
         raise UploadRejected("Files must be 10 MB or smaller.")
+    kind = sniff(data)
+    if kind in {"mp4", "executable"}:
+        raise UploadRejected("That file is not supported. Video and executable content are rejected.")
     ext = extension_of(filename)
     if ext not in ALLOWED:
         raise UploadRejected("That file type is not supported. Use an image, PDF, DOCX, log, CSV, JSON, YAML, or text file.")
-    if ext in {".jpg", ".jpeg"} and not data.startswith(b"\xff\xd8\xff"):
-        raise UploadRejected("The file does not match a JPEG signature.")
-    if ext == ".png" and not data.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise UploadRejected("The file does not match a PNG signature.")
-    if ext == ".webp" and not (data.startswith(b"RIFF") and data[8:12] == b"WEBP"):
-        raise UploadRejected("The file does not match a WEBP signature.")
-    if ext == ".pdf" and not data.startswith(b"%PDF"):
-        raise UploadRejected("The file does not match a PDF signature.")
-    if ext == ".docx" and not data.startswith(b"PK\x03\x04"):
-        raise UploadRejected("The file does not match a DOCX signature.")
-    if ext in TEXT_EXTENSIONS and not _looks_like_text(data):
-        raise UploadRejected("The text file is not valid UTF-8, or it looks like a binary.")
-    media = {
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".png": "image/png",
-        ".webp": "image/webp",
-        ".pdf": "application/pdf",
-        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        ".json": "application/json",
-        ".csv": "text/csv",
-        ".yaml": "application/yaml",
-        ".yml": "application/yaml",
-        ".log": "text/plain",
-        ".txt": "text/plain",
-        ".md": "text/markdown",
-    }[ext]
-    return ext, media
+    expected = _SIGNATURE.get(ext)
+    if expected is not None and kind != expected:
+        raise UploadRejected(f"The file content does not match a {ext} file.")
+    if ext in TEXT_EXTENSIONS and kind != "text":
+        raise UploadRejected("The text file is not valid UTF-8, or it contains unsupported binary content.")
+    return ext, _MEDIA[ext]
+
+
+def describe_upload(filename: str, data: bytes, content_type: str | None = None) -> dict[str, object]:
+    ext, media = validate_upload(filename, data, content_type)
+    return {
+        "filename": safe_filename(filename),
+        "extension": ext,
+        "media_type": media,
+        "size_bytes": len(data),
+    }
+
+
+def batch_rejections(files: list[tuple[str, bytes]]) -> list[dict[str, str]]:
+    """Check every file. A rejection list means nothing may be stored or queued."""
+
+    found: list[dict[str, str]] = []
+    for name, data in files:
+        try:
+            describe_upload(name, data)
+        except UploadRejected as exc:
+            found.append({"filename": safe_filename(name), "code": exc.code, "message": exc.message})
+    return found
+
+
+async def read_upload(upload) -> bytes:
+    """Stop once the file crosses the limit. Declared size is rejected before the read."""
+
+    size = getattr(upload, "size", None)
+    if isinstance(size, int) and size > MAX_BYTES:
+        raise UploadRejected("Files must be 10 MB or smaller.")
+    read = upload.read
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        block = await read(1024 * 1024)
+        if not block:
+            break
+        total += len(block)
+        if total > MAX_BYTES:
+            raise UploadRejected("Files must be 10 MB or smaller.")
+        chunks.append(block)
+    return b"".join(chunks)

@@ -5,8 +5,12 @@
 Unit and workflow tests live in `backend/tests`. They run the graph with `DeterministicProvider` and an in-memory telemetry store. They do not call Groq and do not need Postgres.
 
 ```bash
-docker compose run --rm --no-deps -e PYTHONPATH=/app api pytest -q --tb=line
+cd backend
+python -m pip install -e ".[dev]"
+pytest -q --tb=line
 ```
+
+The runtime image does not contain pytest. `docker compose -f docker-compose.yml -f docker-compose.dev.yml run --rm --no-deps api pytest -q --tb=line` is the in-container form.
 
 Repeat the suite three times:
 

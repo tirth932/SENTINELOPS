@@ -152,6 +152,8 @@ def _clock_skew(rows: list[dict]) -> list[dict]:
     groups: dict[str, list[dict]] = {}
     for item in rows:
         attrs = item["attributes"]
+        if attrs.get("duplicate_of"):
+            continue
         for key in ("trace_id", "request_id"):
             value = str(attrs.get(key) or "")
             if value and _when(item) is not None:

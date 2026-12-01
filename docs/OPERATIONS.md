@@ -45,9 +45,9 @@ curl -fsS http://localhost:8000/api/v1/ready
 
 Backups are `pg_dump` custom-format files on the `pgbackups` volume, which is not `pgdata`. Each file is mode `0600` and has a SHA-256 sidecar. Files older than `BACKUP_RETENTION_DAYS` (default 7) are deleted. The backup loop sleeps `BACKUP_INTERVAL_SECONDS` (default 86400) between dumps.
 
-That interval is the recovery point objective target. It is not a guarantee. A failure between dumps can lose up to one interval of committed data. Redis is not in the dump.
+That interval is the recovery point objective target. It is not a guarantee. A failure between dumps can lose up to one interval of committed data. The last good dump is the recovery point. Redis is not in the dump.
 
-The volume is on the same host as Postgres unless you mount `BACKUP_DIR` somewhere else. A same-host volume survives a container rebuild. It does not survive loss of that disk.
+The volume is on the same host as Postgres unless you mount `BACKUP_DIR` somewhere else. A same-host volume survives a container rebuild. It does not survive loss of that disk. Set `BACKUP_COPY_DIR` to copy the dump and its `.sha256` sidecar to a second directory after the checksum is written. That copy is still only as durable as the disk it lands on.
 
 Start the scheduled job:
 
@@ -108,7 +108,18 @@ New investigation jobs use id `run:{run_id}`. Attachment jobs use id `attachment
 
 Statuses that already existed are unchanged: `queued`, `running`, `completed`, `failed`, `awaiting_input`, `awaiting_approval`, and the incident lifecycle strings. New string values are `partially_completed` and `cancelled`. There is no enum migration.
 
-If a specialist task finishes with status `failed`, the run is `partially_completed`. A resolved incident is not left resolved in that case. If the worker is cancelled, or a `running` row is older than the job timeout when the API or worker starts, the run becomes `cancelled` with error `worker_interrupted`. It is not marked completed.
+If a specialist task finishes with status `failed`, the run is `partially_completed`. A resolved incident is not left resolved in that case. `max_tries` stays 1. A Redis retry cannot resume a graph.
+
+`SENTINELOPS_WORKER_HOLD_SECONDS` defaults to 0. A non-zero value pauses a new run after it is marked `running` and before the graph starts, so a container stop can land while the run is in progress. It is a test control. Leave it at 0 outside that test.
+
+On SIGTERM the worker records `usage.interrupted` and does not mark the run completed. The next API or worker start locks `running` and `queued` rows with `SELECT … FOR UPDATE SKIP LOCKED` and then:
+
+- leaves a run that is still inside its timeout and was not interrupted
+- keeps a stored report and does not run the graph again
+- resumes a Postgres checkpoint once with `ainvoke(None)` when the report is empty and the checkpoint still has work
+- cancels with `worker_interrupted` when there is no report and no checkpoint
+
+Each decision is appended to `usage.attempts`. An attachment left in `processing` past the job timeout returns to `uploaded` and is queued again. Extraction replaces the previous `ev-{sha256}-*` rows, so that retry does not duplicate evidence.
 
 A failed or cancelled re-run does not delete older `agent_runs.report` values. When an older run has a report, the incident status is restored from that run. The incident payload sets `report_status` to `historical` and returns that earlier report when the latest run has an empty report.
 
@@ -161,16 +172,22 @@ Typecheck and lint passed. Vitest: 37 passed. `next build` was run before the st
 
 `.github/workflows/ci.yml` runs Ruff, mypy, pytest, pip-audit, the Postgres migration and backup job, frontend typecheck, lint, Vitest, build, pnpm audit, a Docker image build, and Playwright. The e2e job copies `backend/.env.example` to `backend/.env` before Compose starts.
 
-`.github/workflows/release.yml` is `workflow_dispatch` only. It records version `0.1.0` and the git SHA, builds `sentinelops-api:0.1.0`, and stops. It does not push the image and does not deploy.
+`.github/workflows/release.yml` is `workflow_dispatch` only. It builds `ghcr.io/<owner>/sentinelops-api` tagged with the git SHA and `0.1.0`, scans the image, and pushes when `packages: write` is available. It does not deploy. A pull request cannot start it. Previous tags stay in the registry until an operator deletes them.
 
-To roll back an application image, run the previous git SHA or the previous image tag you built yourself. Schema rollback is only the downgrades listed above (`0005` to `0004`, then `0004` to `0003`). Do not downgrade `0002` and expect the schema to match that revision's upgrade in reverse.
+Rolling the image back to an older tag does not reverse a migration that already committed. Restore the dump taken before that migration, or add a forward migration. The tested downgrades remain `0005` to `0004` and `0004` to `0003`.
 
-`GIT_SHA` on `/health` is empty unless the image was built with `--build-arg GIT_SHA=<sha>`.
+To roll back an application image, run the previous git SHA or the previous image tag. Schema rollback is only the downgrades listed above. Do not downgrade `0002` and expect the schema to match that revision's upgrade in reverse.
+
+`/health` returns `git_sha: "unknown"` when the image was built without `GIT_SHA`. The response is still HTTP 200. `/ready` does not fail because the SHA is unknown. The image job passes `GIT_SHA`.
 
 ## Known operational limits
 
-- The API image installs the dev extra and runs as root, because Compose runs pytest in that image.
-- Redis has no password and no volume in Compose. A Redis restart drops the queue and rate-limit counters. Run state is in Postgres.
-- Backups on `pgbackups` are same-host unless `BACKUP_DIR` is pointed at other storage.
-- Uploads survive a restart only while `UPLOAD_DIR` is a persistent directory.
-- There is no automatic production deployment.
+- The default Compose image is the `runtime` target. It installs production dependencies and starts as root only long enough to make `/data/uploads` writable, then the server runs as `sentinel`. The `dev` target keeps test dependencies. Use `docker compose -f docker-compose.yml -f docker-compose.dev.yml` when you need source bind mounts.
+- Redis in Compose uses AOF, the `redisdata` volume, and `requirepass` from `REDIS_PASSWORD`. A process restart keeps keys that AOF flushed. Deleting `redisdata` drops the queue and rate-limit counters. Postgres run rows remain, and startup recovery is what requeues recoverable work. A volume on the same host is not protection against host loss. Local pytest can still use an unauthenticated Redis.
+- Backups on `pgbackups` are same-host unless `BACKUP_DIR` or `BACKUP_COPY_DIR` is pointed at other storage. `BACKUP_COPY_DIR` is copied only after the dump and checksum succeed. Unset, the dump stays in `BACKUP_DIR`.
+- Uploads in default Compose use the `uploads` volume. That survives a container recreate on the same host. It does not survive loss of that host.
+- There is no automatic production deployment. See `docs/DEPLOYMENT.md` for the four environments and `docs/INCIDENT_RESPONSE.md` for the operator runbooks.
+- `GET /api/v1/metrics` exposes counters and histograms. Labels are status class, job outcome, and investigation outcome. They are not user, incident, request, or organization ids. Worker counters are written to Redis when Redis answers, so the API process can scrape them. HTTP counters stay in the API process.
+- `GET /api/v1/diagnostics` requires a session. The body is an allow-list: version, revision, and dependency booleans. It does not include URLs or keys.
+- Structured logs add `version`, `git_sha`, and `correlation_id`. The Next.js proxy sends `x-request-id` and `x-correlation-id`. The worker accepts a `traceparent` argument on each job.
+- `STORAGE_BACKEND=s3` and `BACKUP_S3_BUCKET` are optional. Empty backup settings keep the directory copy. See `docs/DISASTER_RECOVERY.md`.

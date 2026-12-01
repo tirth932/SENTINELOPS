@@ -6,20 +6,24 @@ from arq.connections import RedisSettings
 
 from app.config import get_settings
 from app.logging import request_id_var, service_var, setup_logging
+from app.metrics import record_job, touch_worker
 from app.services.runs import (
-    cancel_persisted_run,
     close_checkpointer,
     execute_run,
+    note_interruption,
     open_checkpointer,
+    recover_stuck_runs,
+    release_attachment,
     resume_run,
-    sweep_stuck_runs,
 )
+from app.trace import attach_traceparent, detach_traceparent
 
 
-def _bind(request_id: str) -> None:
+def _bind(request_id: str, traceparent: str = "") -> object | None:
     service_var.set("sentinelops-worker")
     if request_id:
         request_id_var.set(request_id)
+    return attach_traceparent(traceparent)
 
 
 async def startup(ctx: dict) -> None:
@@ -27,47 +31,104 @@ async def startup(ctx: dict) -> None:
 
     setup_logging()
     service_var.set("sentinelops-worker")
+    touch_worker()
     ctx["redis"] = redis.from_url(get_settings().redis_url, decode_responses=True)
     ctx["active_runs"] = set()
+    ctx["active_attachments"] = set()
     ctx["graph_ready"] = await open_checkpointer()
-    await sweep_stuck_runs()
+    from arq import create_pool
+
+    pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+    try:
+        await recover_stuck_runs(pool)
+    finally:
+        await pool.aclose()
 
 
 async def shutdown(ctx: dict) -> None:
     for run_id in list(ctx.get("active_runs") or []):
-        await cancel_persisted_run(run_id, redis=ctx.get("redis"))
+        await note_interruption(run_id, redis=ctx.get("redis"))
+    attachments = list(ctx.get("active_attachments") or [])
+    if attachments:
+        from arq import create_pool
+
+        try:
+            pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+            try:
+                for attachment_id in attachments:
+                    await release_attachment(attachment_id)
+                    await pool.enqueue_job(
+                        "process_attachment", attachment_id, "", _job_id=f"attachment:{attachment_id}"
+                    )
+            finally:
+                await pool.aclose()
+        except Exception:  # noqa: BLE001 — shutdown still has to close Redis
+            pass
     client = ctx.get("redis")
     if client is not None:
         await client.aclose()
     await close_checkpointer()
 
 
-async def _tracked(ctx: dict, run_id: str, request_id: str, fn) -> None:
-    _bind(request_id)
+async def _tracked(ctx: dict, run_id: str, request_id: str, fn, traceparent: str = "") -> None:
+    token = _bind(request_id, traceparent)
+    touch_worker()
     active: set[str] = ctx.setdefault("active_runs", set())
     active.add(run_id)
+    started = asyncio.get_running_loop().time()
+    outcome = "completed"
     try:
         await fn()
     except asyncio.CancelledError:
-        await cancel_persisted_run(run_id, redis=ctx.get("redis"))
+        outcome = "interrupted"
+        await note_interruption(run_id, redis=ctx.get("redis"))
+        raise
+    except Exception:
+        outcome = "failed"
         raise
     finally:
+        record_job(outcome, asyncio.get_running_loop().time() - started)
         active.discard(run_id)
+        detach_traceparent(token)
 
 
-async def run_investigation(ctx: dict, run_id: str, request_id: str = "") -> None:
-    await _tracked(ctx, run_id, request_id, lambda: execute_run(run_id, redis=ctx.get("redis")))
+async def run_investigation(ctx: dict, run_id: str, request_id: str = "", traceparent: str = "") -> None:
+    await _tracked(ctx, run_id, request_id, lambda: execute_run(run_id, redis=ctx.get("redis")), traceparent)
 
 
-async def resume_investigation(ctx: dict, run_id: str, decision: dict, request_id: str = "") -> None:
-    await _tracked(ctx, run_id, request_id, lambda: resume_run(run_id, decision, redis=ctx.get("redis")))
+async def resume_investigation(
+    ctx: dict, run_id: str, decision: dict, request_id: str = "", traceparent: str = ""
+) -> None:
+    await _tracked(
+        ctx,
+        run_id,
+        request_id,
+        lambda: resume_run(run_id, decision, redis=ctx.get("redis")),
+        traceparent,
+    )
 
 
-async def process_attachment(ctx: dict, attachment_id: str, request_id: str = "") -> None:
+async def process_attachment(ctx: dict, attachment_id: str, request_id: str = "", traceparent: str = "") -> None:
     from app.services.uploads import extract_attachment
 
-    _bind(request_id)
-    await extract_attachment(attachment_id, redis=ctx.get("redis"))
+    token = _bind(request_id, traceparent)
+    touch_worker()
+    active: set[str] = ctx.setdefault("active_attachments", set())
+    active.add(attachment_id)
+    started = asyncio.get_running_loop().time()
+    outcome = "completed"
+    try:
+        await extract_attachment(attachment_id, redis=ctx.get("redis"))
+    except asyncio.CancelledError:
+        outcome = "interrupted"
+        raise
+    except Exception:
+        outcome = "failed"
+        raise
+    finally:
+        record_job(outcome, asyncio.get_running_loop().time() - started)
+        active.discard(attachment_id)
+        detach_traceparent(token)
 
 
 class WorkerSettings:
