@@ -3,9 +3,10 @@
 set -euo pipefail
 
 source_db="${PGDATABASE:?PGDATABASE is required}"
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 start="$(date +%s.%N)"
-dump="$(/ops/backup_postgres.sh | tail -n 1)"
-target="$(/ops/restore_postgres.sh "$dump")"
+dump="$("$script_dir/backup_postgres.sh" | tail -n 1)"
+target="$("$script_dir/restore_postgres.sh" "$dump")"
 end="$(date +%s.%N)"
 source_tables="$(psql -d "$source_db" -At -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';")"
 restore_tables="$(psql -d "$target" -At -c "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE';")"
