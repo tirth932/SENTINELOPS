@@ -41,6 +41,27 @@ done
 run="$(curl -fsS -c "$cookie" -b "$cookie" -H "x-csrf-token: $csrf" -X POST \
   "$base/api/v1/incidents/$incident_id/investigations")"
 run_id="$(printf '%s' "$run" | python -c 'import json,sys; body=json.load(sys.stdin); print(body.get("run_id") or "")')"
+# The hold keeps a picked-up run in "running" before any checkpoint. Stopping a
+# still-queued run lets the next worker finish it instead of cancelling it.
+if [ "${SENTINELOPS_WORKER_HOLD_SECONDS:-0}" != "0" ]; then
+  held=""
+  for _ in $(seq 1 60); do
+    body="$(curl -fsS -c "$cookie" -b "$cookie" "$base/api/v1/incidents/$incident_id")"
+    held="$(printf '%s' "$body" | python -c 'import json,sys; body=json.load(sys.stdin); print((body.get("run") or {}).get("status") or "")')"
+    case "$held" in
+      running) break ;;
+      completed|failed|partially_completed|cancelled|root_cause_identified|needs_evidence|escalated|resolved)
+        echo "SIGTERM_RECOVERY status=finished_before_stop observed=$held run_id=$run_id attachment=$attachment"
+        exit 1
+        ;;
+    esac
+    sleep 0.5
+  done
+  if [ "$held" != "running" ]; then
+    echo "SIGTERM_RECOVERY status=not_running observed=$held run_id=$run_id attachment=$attachment"
+    exit 1
+  fi
+fi
 worker_id="$(docker compose ps -q worker)"
 docker stop -t 20 "$worker_id"
 
