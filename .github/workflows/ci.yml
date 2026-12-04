@@ -88,7 +88,38 @@ jobs:
           APP_ENV: development
           SECRET_KEY: ci-only-not-a-production-secret
           LLM_PROVIDER: deterministic
-        run: pytest -q --tb=line -m integration
+        run: |
+          set -euo pipefail
+          python -m alembic upgrade head
+          log="${RUNNER_TEMP}/arq-worker.log"
+          python -m arq app.worker.WorkerSettings >"$log" 2>&1 &
+          worker_pid=$!
+          cleanup() {
+            if kill -0 "$worker_pid" 2>/dev/null; then
+              kill "$worker_pid" 2>/dev/null || true
+              wait "$worker_pid" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 40); do
+            if ! kill -0 "$worker_pid" 2>/dev/null; then
+              echo "ARQ worker exited during startup"
+              cat "$log"
+              exit 1
+            fi
+            if python -m arq app.worker.WorkerSettings --check >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 0.5
+          done
+          if [ "$ready" != 1 ]; then
+            echo "ARQ worker did not become ready"
+            cat "$log"
+            exit 1
+          fi
+          pytest -q --tb=line -m integration
       - name: Backup and restore
         working-directory: .
         env:

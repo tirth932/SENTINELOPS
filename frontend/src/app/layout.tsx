@@ -19,7 +19,7 @@ export const metadata: Metadata = {
   description: "Incident command desk. Simulated telemetry, real tool calls, and human approval before any remediation.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning className={`${sans.variable} ${mono.variable} h-full`}>
       <body className="min-h-full antialiased">
