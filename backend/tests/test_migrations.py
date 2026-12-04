@@ -79,12 +79,12 @@ def _version(admin: str, name: str) -> str:
 def test_fresh_database_upgrades_to_head(throwaway_database):
     name, admin = throwaway_database
     _alembic(admin, name, "upgrade", "head")
-    assert _version(admin, name) == "0005"
+    assert _version(admin, name) == "0007"
     import psycopg
 
     with psycopg.connect(admin.rsplit("/", 1)[0] + "/" + name) as conn:
         tables = {row[0] for row in conn.execute("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")}
-    for required in ("organizations", "incidents", "agent_runs", "attachments", "evidence_records"):
+    for required in ("organizations", "incidents", "agent_runs", "attachments", "evidence_records", "upload_intents"):
         assert required in tables
 
 
@@ -94,7 +94,7 @@ def test_existing_database_upgrades_from_0004(throwaway_database):
     _alembic(admin, name, "upgrade", "0004")
     assert _version(admin, name) == "0004"
     _alembic(admin, name, "upgrade", "head")
-    assert _version(admin, name) == "0005"
+    assert _version(admin, name) == "0007"
 
 
 @pytest.mark.integration

@@ -26,9 +26,13 @@ Mutating routes require the session cookie and a matching `X-CSRF-Token` (double
 | GET | `/dashboard` | Counts and recent incidents |
 | GET | `/incidents` | Filters: `severity`, `status`, `service`, `q` |
 | POST | `/incidents` | CSRF. Opens a simulated incident from a scenario key |
-| GET | `/incidents/{id}` | Run, tasks, tools, evidence, hypotheses, approval, report, events |
-| POST | `/incidents/{id}/investigations` | CSRF. Returns 202 and enqueues the worker |
-| POST | `/incidents/{id}/approvals/{approval_id}` | CSRF. `approve`, `reject`, or `request_changes` |
+| GET | `/incidents/{id}` | Read-only. Includes `needs_continuation`. Does not claim or execute |
+| POST | `/incidents/{id}/investigations` | CSRF. Queues one run. Local Compose also enqueues ARQ |
+| POST | `/incidents/{id}/follow-ups` | CSRF. Stores the answer. Does not mark the run running |
+| POST | `/incidents/{id}/approvals/{approval_id}` | CSRF. Stores the decision. Does not mark the run running |
+| POST | `/incidents/{id}/continuation` | CSRF. Claims and runs at most one unit. 409 when the lock is busy |
+| POST | `/incidents/{id}/uploads/prepare` | CSRF. Presign for R2, or `mode: proxy` for local disk |
+| POST | `/incidents/{id}/uploads/complete` | CSRF. Checks object size, type, and checksum when the store returns one |
 | GET | `/incidents/{id}/events` | `text/event-stream`. Replays after `Last-Event-ID` |
 | GET | `/services` | Service map |
 | GET | `/services/health` | Simulated health and blast radius |

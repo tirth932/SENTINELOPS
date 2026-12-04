@@ -36,6 +36,20 @@ describe("followUpThread", () => {
     ]);
   });
 
+  it("shows a saved follow-up answer after the agent's question", () => {
+    const thread = followUpThread(
+      [
+        { seq: 1, kind: "follow_up", payload: { questions: ["Which database?"] }, created_at: "2026-11-26T10:00:00Z" },
+        { seq: 2, kind: "follow_up_answer", payload: { text: "The checkout database." }, created_at: "2026-11-26T10:01:00Z" },
+      ],
+      {},
+    );
+    expect(thread.map((item) => [item.role, item.text])).toEqual([
+      ["agent", "Which database?"],
+      ["you", "The checkout database."],
+    ]);
+  });
+
   it("ignores a follow-up event that has no question", () => {
     expect(followUpThread([{ seq: 1, kind: "follow_up", payload: { simulated: false }, created_at: "" }], {})).toEqual([]);
   });

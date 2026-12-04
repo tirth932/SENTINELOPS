@@ -31,6 +31,38 @@ async function send(path: string, init: RequestInit): Promise<Response> {
   }
 }
 
+type PreparedUpload = {
+  mode: "proxy" | "direct";
+  intent_id?: string;
+  url?: string;
+  headers?: Record<string, string>;
+};
+
+export async function uploadAttachment<T>(incidentId: string, file: File): Promise<T> {
+  const prepared = await api<PreparedUpload>(`/incidents/${incidentId}/uploads/prepare`, {
+    method: "POST",
+    body: JSON.stringify({
+      filename: file.name,
+      media_type: file.type || "application/octet-stream",
+      size_bytes: file.size,
+    }),
+  });
+  if (prepared.mode !== "direct" || !prepared.url || !prepared.intent_id) {
+    return upload<T>(`/incidents/${incidentId}/attachments`, file);
+  }
+  let stored: Response;
+  try {
+    stored = await fetch(prepared.url, { method: "PUT", headers: prepared.headers, body: file });
+  } catch {
+    throw new ApiError(0, "The file store could not be reached. Try the upload again.");
+  }
+  if (!stored.ok) throw new ApiError(stored.status, "The file store rejected the upload. Try again.");
+  return api<T>(`/incidents/${incidentId}/uploads/complete`, {
+    method: "POST",
+    body: JSON.stringify({ intent_id: prepared.intent_id }),
+  });
+}
+
 export async function upload<T>(path: string, file: File): Promise<T> {
   const headers = new Headers();
   const csrf = readCookie("so_csrf");

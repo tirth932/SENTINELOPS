@@ -56,6 +56,20 @@ services:
       redis:
         condition: service_healthy
 
+  migrate:
+    profiles: ["migrate"]
+    build:
+      context: ./backend
+      target: runtime
+    env_file:
+      - ./backend/.env
+    environment:
+      DATABASE_URL: postgresql+asyncpg://sentinel:sentinel@postgres:5432/sentinelops
+    command: ["python", "-m", "app.migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   worker:
     build:
       context: ./backend

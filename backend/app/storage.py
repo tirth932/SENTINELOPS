@@ -39,6 +39,15 @@ class LocalStorage:
     def exists(self, key: str) -> bool:
         return self._path(key).is_file()
 
+    def stat(self, key: str) -> dict[str, str | int]:
+        path = self._path(key)
+        return {
+            "content_length": path.stat().st_size,
+            "content_type": "",
+            "etag": "",
+            "checksum_sha256": "",
+        }
+
     def delete(self, key: str) -> None:
         path = self._path(key)
         if path.exists():
@@ -83,6 +92,14 @@ class S3Storage:
     def exists(self, key: str) -> bool:
         reject_unsafe_key(key)
         return self._client.exists(key)
+
+    def stat(self, key: str) -> dict[str, str | int]:
+        reject_unsafe_key(key)
+        return self._client.stat(key)
+
+    def presign_put(self, key: str, content_type: str, content_length: int) -> tuple[str, dict[str, str]]:
+        reject_unsafe_key(key)
+        return self._client.presign_put(key, content_type, content_length)
 
     def delete(self, key: str) -> None:
         reject_unsafe_key(key)

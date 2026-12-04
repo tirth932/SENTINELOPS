@@ -154,6 +154,7 @@ export type IncidentDetail = {
   approval: { id: string; status: string; payload: Record<string, unknown> } | null;
   follow_up: { status: string; payload: Record<string, unknown> } | null;
   attachments: Attachment[];
+  needs_continuation?: boolean;
   report_status?: "current" | "historical" | "none" | string;
   report: {
     title?: string;

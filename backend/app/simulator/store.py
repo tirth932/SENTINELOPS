@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -81,6 +82,7 @@ class InMemoryTelemetryStore:
         self.bindings: dict[str, str] = {}
         self.mutations: dict[str, list[dict]] = {}
         self.idempotency: dict[str, dict] = {}
+        self.on_mutation: Callable[[str, dict], None] | None = None
         self.history = misleading_history()
         self.runbooks = list(RUNBOOKS)
 
@@ -238,9 +240,16 @@ class InMemoryTelemetryStore:
         }
         if not dry_run:
             result["recovered"] = fixes
-            self.mutations.setdefault(incident_id, []).append(
-                {"tool": tool, "arguments": arguments, "recovered": fixes, "result": result}
-            )
+            recorded = {
+                "tool": tool,
+                "arguments": arguments,
+                "recovered": fixes,
+                "result": result,
+                "idempotency_key": idempotency_key,
+            }
+            self.mutations.setdefault(incident_id, []).append(recorded)
             if idempotency_key:
                 self.idempotency[idempotency_key] = dict(result)
+            if self.on_mutation is not None:
+                self.on_mutation(incident_id, recorded)
         return result

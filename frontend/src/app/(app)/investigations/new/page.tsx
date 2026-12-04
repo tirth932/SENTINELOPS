@@ -6,7 +6,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { Button, Card, Input, Label, TextArea } from "@/components/ui";
-import { api, upload } from "@/lib/api";
+import { api, upload, uploadAttachment } from "@/lib/api";
 
 const labels: Record<string, string> = {
   title: "Title",
@@ -86,7 +86,7 @@ export default function NewInvestigationPage() {
       });
       try {
         for (const file of chosen) {
-          await upload(`/incidents/${created.id}/attachments`, file);
+          await uploadAttachment(created.id, file);
         }
       } catch (error) {
         await api(`/incidents/${created.id}`, { method: "DELETE" }).catch(() => undefined);

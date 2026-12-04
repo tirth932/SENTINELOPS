@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 from datetime import UTC, datetime
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -187,8 +187,62 @@ class S3Client:
         return self._request("GET", key).content
 
     def head(self, key: str) -> int:
+        return int(self.stat(key)["content_length"])
+
+    def stat(self, key: str) -> dict[str, str | int]:
+        """Metadata only. A checksum is present only when the object store returned one."""
+
         response = self._request("HEAD", key)
-        return int(response.headers.get("content-length") or 0)
+        return {
+            "content_length": int(response.headers.get("content-length") or 0),
+            "content_type": response.headers.get("content-type") or "",
+            "etag": (response.headers.get("etag") or "").strip('"'),
+            "checksum_sha256": response.headers.get("x-amz-checksum-sha256") or "",
+        }
+
+    def presign_put(
+        self,
+        key: str,
+        content_type: str,
+        content_length: int,
+        expires: int = 900,
+    ) -> tuple[str, dict[str, str]]:
+        """Browser PUT. The signature covers the key, type, and length the API already chose."""
+
+        url = httpx.URL(self.endpoint)
+        raw_host = url.netloc
+        host = raw_host.decode() if isinstance(raw_host, bytes) else str(raw_host)
+        amz_date = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+        scope = f"{amz_date[:8]}/{self.region}/s3/aws4_request"
+        signed_headers = "content-length;content-type;host"
+        params = {
+            "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
+            "X-Amz-Credential": f"{self.access_key}/{scope}",
+            "X-Amz-Date": amz_date,
+            "X-Amz-Expires": str(expires),
+            "X-Amz-SignedHeaders": signed_headers,
+        }
+        query = urlencode(sorted(params.items()))
+        path = "/" + self.bucket + "/" + key.lstrip("/")
+        canonical_headers = f"content-length:{content_length}\ncontent-type:{content_type}\nhost:{host}\n"
+        canonical = "\n".join(
+            ["PUT", _encode_path(path), query, canonical_headers, signed_headers, "UNSIGNED-PAYLOAD"]
+        )
+        string_to_sign = "\n".join(
+            [
+                "AWS4-HMAC-SHA256",
+                amz_date,
+                scope,
+                hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            ]
+        )
+        signature = hmac.new(
+            signing_key(self.secret_key, amz_date[:8], self.region),
+            string_to_sign.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        headers = {"content-type": content_type, "content-length": str(content_length)}
+        return f"{self._url(key, query)}&X-Amz-Signature={signature}", headers
 
     def delete(self, key: str) -> None:
         try:

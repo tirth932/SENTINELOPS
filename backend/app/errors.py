@@ -31,8 +31,9 @@ class RateLimitError(AppError):
 
 
 class ConflictError(AppError):
-    def __init__(self, message: str = "Conflict") -> None:
+    def __init__(self, message: str = "Conflict", retry_after: int | None = None) -> None:
         super().__init__("conflict", message, 409)
+        self.retry_after = retry_after
 
 
 class UnavailableError(AppError):

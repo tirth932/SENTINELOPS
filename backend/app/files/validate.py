@@ -50,6 +50,10 @@ def safe_filename(name: str) -> str:
     return cleaned or "upload"
 
 
+def expected_media(filename: str) -> str | None:
+    return _MEDIA.get(extension_of(filename))
+
+
 def extension_of(name: str) -> str:
     suffix = "." + safe_filename(name).rsplit(".", 1)[-1].lower() if "." in safe_filename(name) else ""
     return suffix

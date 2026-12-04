@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+
+import { continuationDelay, createContinuationGate, shouldContinue } from "./continuation";
+
+describe("continuation gate", () => {
+  it("posts only when work is eligible and no request is in flight", () => {
+    const gate = createContinuationGate();
+    expect(shouldContinue(false, gate, 1_000)).toBe(false);
+    expect(shouldContinue(true, gate, 1_000)).toBe(true);
+    gate.inflight = true;
+    expect(shouldContinue(true, gate, 1_000)).toBe(false);
+  });
+
+  it("waits after a retryable response", () => {
+    const gate = createContinuationGate();
+    gate.waitUntil = continuationDelay(409, 3, 1_000);
+    expect(shouldContinue(true, gate, 1_000)).toBe(false);
+    expect(shouldContinue(true, gate, 4_000)).toBe(true);
+  });
+
+  it("backs off on a server failure", () => {
+    expect(continuationDelay(503, null, 0)).toBe(5_000);
+    expect(continuationDelay(200, null, 10)).toBe(10);
+  });
+});

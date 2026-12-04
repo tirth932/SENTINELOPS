@@ -337,16 +337,20 @@ async def test_upload_failure_missing_file_and_org_delete(monkeypatch, tmp_path)
                     assert attachment is not None
                     attachment.status = "processing"
                     await session.commit()
-                    prefix = f"ev-{attachment.sha256[:10]}-%"
+                    owned = attachment.id
                 await extract_attachment(attachment_id)
                 async with SessionLocal() as session:
                     first_count = await session.scalar(
-                        select(func.count()).select_from(EvidenceRecord).where(EvidenceRecord.evidence_key.like(prefix))
+                        select(func.count())
+                        .select_from(EvidenceRecord)
+                        .where(EvidenceRecord.attributes["attachment_id"].astext == str(owned))
                     )
                 await extract_attachment(attachment_id)
                 async with SessionLocal() as session:
                     second_count = await session.scalar(
-                        select(func.count()).select_from(EvidenceRecord).where(EvidenceRecord.evidence_key.like(prefix))
+                        select(func.count())
+                        .select_from(EvidenceRecord)
+                        .where(EvidenceRecord.attributes["attachment_id"].astext == str(owned))
                     )
                 assert first_count == second_count
                 assert int(first_count or 0) >= 1

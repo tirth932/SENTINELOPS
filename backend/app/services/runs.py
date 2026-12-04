@@ -39,6 +39,36 @@ from app.tools.registry import ToolRegistry
 _graph = None
 _checkpointer_cm = None
 _store = InMemoryTelemetryStore()
+
+
+def _schedule_mutation(incident_id: str, item: dict) -> None:
+    """Write one simulated action before the graph finishes, so another process can reconstruct it."""
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    async def write() -> None:
+        from app.db import SessionLocal
+
+        async with SessionLocal() as session:
+            session.add(
+                SimMutation(
+                    incident_id=uuid.UUID(incident_id),
+                    idempotency_key=item.get("idempotency_key") or "",
+                    tool_name=item.get("tool") or "",
+                    arguments=item.get("arguments") or {},
+                    result=item.get("result") or {},
+                    recovered=bool(item.get("recovered")),
+                )
+            )
+            await session.commit()
+
+    loop.create_task(write())
+
+
+_store.on_mutation = _schedule_mutation
 _emit_lock = asyncio.Lock()
 
 
@@ -56,7 +86,9 @@ async def open_checkpointer():
     _checkpointer_cm = AsyncPostgresSaver.from_conn_string(settings.checkpointer_url)
     saver = await _checkpointer_cm.__aenter__()
     await saver.setup()
-    _graph = build_graph(saver)
+    from app.services.checkpoints import FencedSaver
+
+    _graph = build_graph(FencedSaver(saver))
     return _graph
 
 
@@ -149,7 +181,7 @@ async def _replace_children(session: AsyncSession, run: AgentRun, incident: Inci
     await session.execute(delete(RootCauseHypothesis).where(RootCauseHypothesis.run_id == run.id))
     await session.execute(delete(AgentToolCall).where(AgentToolCall.run_id == run.id))
     await session.execute(delete(AgentTask).where(AgentTask.run_id == run.id))
-    for item in values.get("evidence") or []:
+    for item in dedupe_evidence(values.get("evidence") or []):
         session.add(
             EvidenceRecord(
                 org_id=incident.org_id,
@@ -282,13 +314,38 @@ async def _save_memory(session: AsyncSession, incident: Incident, run: AgentRun,
         )
 
 
+async def _hydrate_simulator(session: AsyncSession, incident_id: uuid.UUID) -> None:
+    """Rebuild simulated actions from Postgres. The catalog worlds themselves are deterministic."""
+
+    rows = list(
+        (
+            await session.scalars(
+                select(SimMutation).where(SimMutation.incident_id == incident_id).order_by(SimMutation.created_at)
+            )
+        ).all()
+    )
+    items: list[dict] = []
+    for row in rows:
+        item = {
+            "tool": row.tool_name,
+            "arguments": row.arguments or {},
+            "result": row.result or {},
+            "recovered": row.recovered,
+            "idempotency_key": row.idempotency_key or "",
+        }
+        items.append(item)
+        if row.idempotency_key:
+            _store.idempotency[row.idempotency_key] = dict(row.result or {})
+    _store.mutations[str(incident_id)] = items
+
+
 async def _save_mutations(session: AsyncSession, incident_id: uuid.UUID) -> None:
     await session.execute(delete(SimMutation).where(SimMutation.incident_id == incident_id))
     for item in _store.mutations.get(str(incident_id), []):
         session.add(
             SimMutation(
                 incident_id=incident_id,
-                idempotency_key="",
+                idempotency_key=item.get("idempotency_key") or "",
                 tool_name=item.get("tool") or "",
                 arguments=item.get("arguments") or {},
                 result=item.get("result") or {},
@@ -330,10 +387,29 @@ async def _emit_factory(org_id, incident_id, run_id, redis):
 
 _ACTIVE_STATUSES = {"queued", "running", "investigating"}
 _TERMINAL_RUNS = {"completed", "cancelled", "failed", "partially_completed", "awaiting_input", "awaiting_approval"}
+BLOCKING_RUN_STATUSES = frozenset({"queued", "running", "awaiting_input", "awaiting_approval"})
 
 
 def should_start_run(status: str) -> bool:
     return status == "queued"
+
+
+def investigation_is_open(status: str) -> bool:
+    """True while this run still owns the incident. A finished outcome does not."""
+
+    return status in BLOCKING_RUN_STATUSES
+
+
+def dedupe_evidence(items: list[dict]) -> list[dict]:
+    """Keep the last copy of each evidence id. Rows without an id are not stored."""
+
+    found: dict[str, dict] = {}
+    for item in items:
+        item_id = item.get("id")
+        if not item_id:
+            continue
+        found[str(item_id)] = item
+    return list(found.values())
 
 
 def classify_finished_run(values: dict, incident_status: str) -> tuple[str, str]:
@@ -440,25 +516,45 @@ def _failure_message(exc: Exception) -> str:
     return f"Investigation failed: {exc.__class__.__name__}"
 
 
-async def execute_run(run_id: str, redis=None) -> None:
+async def _fence(session: AsyncSession, run_id: uuid.UUID, claim_token: uuid.UUID | None) -> bool:
+    """Commit only while this claim still owns the row. No token keeps the existing worker path."""
+
+    if claim_token is None:
+        return True
+    from app.services.execution import require_claim
+
+    if await require_claim(session, run_id, claim_token):
+        return True
+    await session.rollback()
+    return False
+
+
+async def execute_run(run_id: str, redis=None, claim_token: uuid.UUID | None = None) -> None:
     try:
-        await _execute_run(run_id, redis)
+        if claim_token is None:
+            await _execute_run(run_id, redis)
+        else:
+            await _execute_run(run_id, redis, claim_token=claim_token)
     except asyncio.CancelledError:
-        await note_interruption(run_id, redis)
+        if claim_token is None:
+            await note_interruption(run_id, redis)
+        else:
+            await note_interruption(run_id, redis, claim_token=claim_token)
         raise
 
 
-async def _execute_run(run_id: str, redis=None) -> None:
+async def _execute_run(run_id: str, redis=None, claim_token: uuid.UUID | None = None) -> None:
     from app.db import SessionLocal
 
     graph = await open_checkpointer()
     async with SessionLocal() as session:
         run, incident, service = await _load(session, run_id)
         usage = dict(run.usage or {})
+        owned = claim_token is not None and run.claim_token == claim_token and run.status == "running"
         resuming = run.status == "running" and (usage.get("recovery") or {}).get("action") == "resume"
-        if not resuming and not should_start_run(run.status):
+        if not owned and not resuming and not should_start_run(run.status):
             return
-        if not resuming:
+        if not owned and not resuming:
             run.status = "running"
             run.started_at = datetime.now(UTC)
             incident.status = "investigating"
@@ -486,6 +582,8 @@ async def _execute_run(run_id: str, redis=None) -> None:
         stored = (
             await session.scalars(select(EvidenceRecord).where(EvidenceRecord.incident_id == incident.id))
         ).all()
+        if mode == "sandbox":
+            await _hydrate_simulator(session, incident.id)
         prior_evidence = [
             {
                 "id": row.evidence_key,
@@ -544,13 +642,22 @@ async def _execute_run(run_id: str, redis=None) -> None:
         },
         "recursion_limit": 50,
     }
+    from app.services.checkpoints import claim_scope
+
+    fence_token = claim_scope.set((uuid.UUID(run_id), claim_token)) if claim_token is not None else None
     try:
-        if resuming:
+        if claim_token is not None:
+            from app.services.resume import invocation_for
+
+            preview = await graph.aget_state(config)
+            argument = await invocation_for(run_id, preview, state)
+            await graph.ainvoke(argument, config)
+        elif resuming:
             await graph.ainvoke(None, config)
         else:
             await graph.ainvoke(state, config)
         snapshot = await graph.aget_state(config)
-        await _finish(run_id, snapshot, redis)
+        await _finish(run_id, snapshot, redis, claim_token=claim_token)
     except Exception as exc:
         log.error("run_failed", error_category="investigation", error_type=exc.__class__.__name__)
         async with SessionLocal() as session:
@@ -558,10 +665,13 @@ async def _execute_run(run_id: str, redis=None) -> None:
             if run.status == "completed":
                 return
             run.status = "failed"
-            run.error = exc.__class__.__name__
+            named = exc.__class__.__name__ in {"ResumeMismatch", "CheckpointOwnershipError"}
+            run.error = str(exc)[:500] if named else exc.__class__.__name__
             run.finished_at = datetime.now(UTC)
             if not await restore_prior_incident(session, incident, run.id):
                 incident.status = "failed"
+            if not await _fence(session, run.id, claim_token):
+                return
             await session.commit()
             from app.metrics import record_investigation
 
@@ -576,6 +686,9 @@ async def _execute_run(run_id: str, redis=None) -> None:
                 payload={},
                 redis=redis,
             )
+    finally:
+        if fence_token is not None:
+            claim_scope.reset(fence_token)
 
 
 async def resume_run(run_id: str, decision: dict, redis=None) -> None:
@@ -602,7 +715,7 @@ async def resume_run(run_id: str, decision: dict, redis=None) -> None:
         raise
 
 
-async def _finish(run_id: str, snapshot, redis) -> None:
+async def _finish(run_id: str, snapshot, redis, claim_token: uuid.UUID | None = None) -> None:
     from app.db import SessionLocal
 
     values: dict[str, Any] = snapshot.values
@@ -626,6 +739,8 @@ async def _finish(run_id: str, snapshot, redis) -> None:
                         payload=payload,
                     )
                 )
+            if not await _fence(session, run.id, claim_token):
+                return
             await session.commit()
             await append_event(
                 session,
@@ -642,6 +757,8 @@ async def _finish(run_id: str, snapshot, redis) -> None:
         run.status = run_status
         incident.status = incident_status
         run.finished_at = datetime.now(UTC)
+        if not await _fence(session, run.id, claim_token):
+            return
         await session.commit()
         from app.metrics import record_investigation
 
@@ -667,7 +784,7 @@ def _attempt(usage: dict, action: str) -> dict:
     return updated
 
 
-async def note_interruption(run_id: str, redis=None) -> None:
+async def note_interruption(run_id: str, redis=None, claim_token: uuid.UUID | None = None) -> None:
     """Remember that the worker stopped. The first interrupt can be resumed. The next one is cancelled."""
 
     from app.db import SessionLocal
@@ -695,11 +812,15 @@ async def note_interruption(run_id: str, redis=None) -> None:
             )
             settle_interrupted(run, incident, priors)
             run.usage = _attempt(usage, "cancel")
+            if not await _fence(session, run.id, claim_token):
+                return
             await session.commit()
             return
         updated = _attempt(usage, "interrupted")
         updated["interrupted"] = True
         run.usage = updated
+        if not await _fence(session, run.id, claim_token):
+            return
         await session.commit()
         if redis is not None:
             incident = await session.get(Incident, run.incident_id)
@@ -779,6 +900,8 @@ async def reconcile_attachments(pool) -> dict[str, int]:
                 if not attachment_needs_requeue(status=attachment.status, worker_holds_lock=not acquired):
                     continue
                 attachment.status = "uploaded"
+                attachment.claim_token = None
+                attachment.lease_until = None
                 attachment_ids.append(str(attachment.id))
             finally:
                 if acquired:

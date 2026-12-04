@@ -9,7 +9,8 @@ import { FollowUpThread } from "@/components/app/follow-up-thread";
 import { InvestigationFlow } from "@/components/app/investigation-flow";
 import { Term } from "@/components/term";
 import { Badge, Button, Card, EmptyState, ErrorState, Label, Modal, Skeleton, StatusPill, TabContent, TabList, TabRoot, TabTrigger, TextArea } from "@/components/ui";
-import { ApiError, api, upload } from "@/lib/api";
+import { ApiError, api, uploadAttachment } from "@/lib/api";
+import { continuationDelay, createContinuationGate, shouldContinue } from "@/lib/continuation";
 import { publishAlerts, readSeen, rememberSeen } from "@/lib/alerts";
 import { causeCopy, explainFinding, humanize, lookupEvent, lookupStatus, lookupTool, relativeTime, riskLabel, tabIntros, tidyRecord } from "@/lib/copy";
 import { alertsForEvents, deriveFlowState } from "@/lib/copy/flow";
@@ -36,6 +37,7 @@ export default function IncidentPage() {
   const [confirm, setConfirm] = useState<"approve" | "reject" | "request_changes" | null>(null);
   const [stream, setStream] = useState<"connecting" | "live" | "reconnecting" | "paused" | "finished">("connecting");
   const primed = useRef(false);
+  const continuation = useRef(createContinuationGate());
   const query = useQuery({
     queryKey: ["incident", params.id],
     queryFn: () => api<IncidentDetail>(`/incidents/${params.id}`),
@@ -46,6 +48,33 @@ export default function IncidentPage() {
       return extracting || status === "queued" || status === "running" || status === "awaiting_approval" || status === "awaiting_input" ? 2000 : false;
     },
   });
+
+  useEffect(() => {
+    const detail = query.data;
+    if (!detail || !params.id || !shouldContinue(Boolean(detail.needs_continuation), continuation.current, Date.now())) {
+      return;
+    }
+    continuation.current.inflight = true;
+    let cancelled = false;
+    void api(`/incidents/${params.id}/continuation`, { method: "POST" })
+      .then(() => {
+        if (!cancelled) void query.refetch();
+      })
+      .catch((error: unknown) => {
+        const status = error instanceof ApiError ? error.status : 0;
+        const retryAfter = error instanceof ApiError ? error.retryAfter : null;
+        continuation.current.waitUntil = continuationDelay(status, retryAfter, Date.now());
+        if (!(error instanceof ApiError) || (status !== 409 && status !== 0 && status < 500)) {
+          toast.error(error instanceof Error ? error.message : "The investigation could not continue.");
+        }
+      })
+      .finally(() => {
+        continuation.current.inflight = false;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [params.id, query.data, query]);
 
   useEffect(() => {
     if (!params.id) return;
@@ -86,7 +115,7 @@ export default function IncidentPage() {
     onError: (error: Error) => toast.error(waitMessage(error)),
   });
   const attach = useMutation({
-    mutationFn: (file: File) => upload(`/incidents/${params.id}/attachments`, file),
+    mutationFn: (file: File) => uploadAttachment(params.id, file),
     onSuccess: () => {
       toast.success("File uploaded");
       void query.refetch();
@@ -173,7 +202,7 @@ export default function IncidentPage() {
 
   return (
     <div className="space-y-4">
-      <div className="sticky top-14 z-20 -mx-3 space-y-3 border-b border-border bg-bg/80 px-3 py-3 backdrop-blur-xl md:-mx-6 md:px-6">
+      <div className="z-20 -mx-3 space-y-3 border-b border-border bg-bg/80 px-3 py-3 backdrop-blur-xl md:sticky md:top-14 md:-mx-6 md:px-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="font-mono text-xs text-muted">{data.incident.public_id}</p>

@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CSRF_COOKIE, SESSION_COOKIE, Principal, get_db, get_principal, require_csrf
 from app.config import get_settings
-from app.errors import AppError, ConflictError, NotFoundError, UnavailableError
+from app.errors import AppError, ConflictError, NotFoundError, RateLimitError, UnavailableError
 from app.evaluation.execute import run_scenario, score
 from app.evaluation.expectations import EXPECTATIONS
 from app.logging import request_id_var
@@ -46,6 +46,7 @@ from app.models import (
     ServiceDependency,
     Session,
     SimMutation,
+    UploadIntent,
     User,
 )
 from app.rate_limit import enforce_limit
@@ -178,7 +179,9 @@ async def _enqueue(request: Request, name: str, *args: object) -> None:
             job = await pool.enqueue_job(name, *args, request_id, traceparent, _job_id=job_id)
     except Exception as exc:  # noqa: BLE001
         raise UnavailableError("Could not enqueue the job.") from exc
-    if job is None and job_id is None:
+    # A stable attachment id already in Redis is the job that will extract the file.
+    # A new investigation id returning None was not accepted, so the caller must not leave it queued.
+    if job is None and (job_id is None or name == "run_investigation"):
         raise UnavailableError("The job queue rejected the job.")
 
 
@@ -773,6 +776,9 @@ async def get_incident(
         )
     ).all()
     report, report_status = _visible_report(run, previous_run)
+    attachment_rows = list(
+        (await session.scalars(select(Attachment).where(Attachment.incident_id == incident.id))).all()
+    )
     return {
         "incident": {
             **_incident_brief(incident, {service.id: service.name} if service else {}),
@@ -836,6 +842,7 @@ async def get_incident(
             }
             for row in sorted(hypotheses, key=lambda item: (item.rank is None, item.rank or 0))
         ],
+        "needs_continuation": _needs_continuation(run, list(events), approval, attachment_rows),
         "approval": None if incident.status == "awaiting_input" else _approval_dict(approval),
         "follow_up": (
             {"status": "pending", "payload": events[-1].payload}
@@ -851,9 +858,7 @@ async def get_incident(
                 "status": row.status,
                 "error": row.error,
             }
-            for row in (
-                await session.scalars(select(Attachment).where(Attachment.incident_id == incident.id))
-            ).all()
+            for row in attachment_rows
         ],
         "report": report,
         "report_status": report_status,
@@ -980,17 +985,14 @@ async def delete_attachment(
     if attachment is None or attachment.incident_id != incident.id or attachment.org_id != principal.org_id:
         raise NotFoundError("Attachment not found.")
     from app.logging import log
+    from app.services.uploads import attachment_evidence_clause
     from app.storage import get_storage
 
-    prefix = f"ev-{attachment.sha256[:10]}-%"
     await session.execute(delete(ExtractionJob).where(ExtractionJob.attachment_id == attachment.id))
     await session.execute(
         delete(EvidenceRecord).where(
             EvidenceRecord.incident_id == incident.id,
-            or_(
-                EvidenceRecord.evidence_key.like(prefix),
-                EvidenceRecord.attributes["attachment_id"].astext == str(attachment.id),
-            ),
+            attachment_evidence_clause(attachment.id),
         )
     )
     try:
@@ -1012,28 +1014,245 @@ async def answer_follow_up(
     session: AsyncSession = Depends(get_db),
 ):
     incident = await _incident_or_404(session, principal, incident_id)
-    if incident.status != "awaiting_input":
+    locked_incident = await session.scalar(select(Incident).where(Incident.id == incident.id).with_for_update())
+    if locked_incident is None or locked_incident.status != "awaiting_input":
         raise ConflictError("This investigation is not waiting for a follow-up.")
+    incident = locked_incident
     run = await session.scalar(
-        select(AgentRun).where(AgentRun.incident_id == incident.id).order_by(AgentRun.created_at.desc())
+        select(AgentRun)
+        .where(AgentRun.incident_id == incident.id, AgentRun.org_id == principal.org_id)
+        .order_by(AgentRun.created_at.desc())
+        .with_for_update()
     )
-    if run is None:
-        raise NotFoundError("No investigation run.")
-    incident.status = "investigating"
-    run.status = "running"
+    if run is None or run.status != "awaiting_input":
+        raise ConflictError("This investigation is not waiting for a follow-up.")
+    from app.services.resume import follow_up_answer
+
+    if await follow_up_answer(session, run.id):
+        raise ConflictError("This question already has an answer.")
     await append_event(
         session,
         org_id=principal.org_id,
         incident_id=incident.id,
         run_id=run.id,
-        kind="question",
+        kind="follow_up_answer",
         message="Follow-up answer received.",
         payload={"text": body.answer},
         redis=getattr(request.app.state, "redis", None),
     )
+    try:
+        await _enqueue(request, "resume_investigation", str(run.id), {})
+    except UnavailableError:
+        pass
+    return {"status": "accepted", "run_id": str(run.id)}
+
+
+class UploadPrepareIn(BaseModel):
+    filename: str = Field(min_length=1, max_length=240)
+    media_type: str = Field(default="", max_length=120)
+    size_bytes: int = Field(gt=0)
+
+
+class UploadCompleteIn(BaseModel):
+    intent_id: uuid.UUID
+
+
+def _upload_allowed(filename: str, media_type: str, size_bytes: int) -> str:
+    from app.files.validate import ALLOWED, MAX_BYTES, expected_media, extension_of
+
+    if size_bytes > MAX_BYTES:
+        raise AppError("invalid_upload", "The file is larger than 10 MB.", 413)
+    media = expected_media(filename)
+    if extension_of(filename) not in ALLOWED or media is None:
+        raise AppError("invalid_upload", "This file type is not allowed.", 415)
+    declared = (media_type or "").split(";", 1)[0].strip().lower()
+    if declared and declared not in {media, "application/octet-stream"}:
+        raise AppError("invalid_upload", "The file type does not match the filename.", 415)
+    return media
+
+
+async def _cleanup_intents(session: AsyncSession, org_id: uuid.UUID) -> None:
+    from app.storage import get_storage
+
+    stale = list(
+        (
+            await session.scalars(
+                select(UploadIntent).where(
+                    UploadIntent.org_id == org_id,
+                    UploadIntent.completed_at.is_(None),
+                    UploadIntent.expires_at < datetime.now(UTC),
+                )
+            )
+        ).all()
+    )
+    storage = get_storage()
+    prefix = f"orgs/{org_id}/"
+    for intent in stale:
+        if intent.object_key.startswith(prefix):
+            owned = await session.scalar(select(Attachment.id).where(Attachment.object_key == intent.object_key))
+            if owned is None:
+                try:
+                    storage.delete(intent.object_key)
+                except (OSError, ValueError):
+                    pass
+        await session.delete(intent)
+
+
+@router.post("/incidents/{incident_id}/uploads/prepare")
+async def prepare_upload(
+    incident_id: uuid.UUID,
+    body: UploadPrepareIn,
+    principal: Principal = Depends(require_csrf),
+    session: AsyncSession = Depends(get_db),
+):
+    incident = await _incident_or_404(session, principal, incident_id)
+    media = _upload_allowed(body.filename, body.media_type, body.size_bytes)
+    since = datetime.now(UTC) - timedelta(days=1)
+    recent = await session.scalar(
+        select(func.count()).select_from(UploadIntent).where(
+            UploadIntent.org_id == principal.org_id,
+            UploadIntent.created_at >= since,
+        )
+    )
+    if int(recent or 0) >= 20:
+        raise RateLimitError("This organization has reached the daily upload allowance.", retry_after=3600)
+    from app.storage import S3Storage, get_storage
+
+    storage = get_storage()
+    if not isinstance(storage, S3Storage):
+        return {"mode": "proxy"}
+    await _cleanup_intents(session, principal.org_id)
+    intent_id = uuid.uuid4()
+    from app.services.uploads import direct_object_key
+
+    key = direct_object_key(principal.org_id, incident.id, intent_id, body.filename)
+    intent = UploadIntent(
+        id=intent_id,
+        org_id=principal.org_id,
+        incident_id=incident.id,
+        object_key=key,
+        filename=body.filename,
+        media_type=media,
+        size_bytes=body.size_bytes,
+        expires_at=datetime.now(UTC) + timedelta(minutes=15),
+    )
+    session.add(intent)
     await session.commit()
-    await _enqueue(request, "resume_investigation", str(run.id), {"kind": "follow_up", "answer": body.answer})
-    return {"status": "resumed"}
+    url, headers = storage.presign_put(key, media, body.size_bytes)
+    return {"mode": "direct", "intent_id": str(intent.id), "url": url, "headers": headers}
+
+
+@router.post("/incidents/{incident_id}/uploads/complete", status_code=201)
+async def complete_upload(
+    incident_id: uuid.UUID,
+    body: UploadCompleteIn,
+    request: Request,
+    principal: Principal = Depends(require_csrf),
+    session: AsyncSession = Depends(get_db),
+):
+    incident = await _incident_or_404(session, principal, incident_id)
+    intent = await session.get(UploadIntent, body.intent_id)
+    if intent is None or intent.org_id != principal.org_id or intent.incident_id != incident.id:
+        raise NotFoundError("Upload not found.")
+    if intent.expires_at < datetime.now(UTC) and intent.completed_at is None:
+        raise ConflictError("This upload expired. Request a new one.")
+    existing = await session.scalar(select(Attachment).where(Attachment.object_key == intent.object_key))
+    if intent.completed_at is not None and existing is not None:
+        return {"id": str(existing.id), "filename": existing.filename, "status": existing.status}
+    from app.storage import get_storage
+
+    stored = get_storage().stat(intent.object_key)
+    if int(stored["content_length"]) != intent.size_bytes:
+        raise ConflictError("The stored object size does not match the upload that was requested.")
+    observed_type = str(stored["content_type"] or "").split(";", 1)[0].strip().lower()
+    if observed_type and observed_type != intent.media_type:
+        raise ConflictError("The stored object type does not match the upload that was requested.")
+    checksum = str(stored["checksum_sha256"] or "")
+    attachment = Attachment(
+        org_id=principal.org_id,
+        incident_id=incident.id,
+        object_key=intent.object_key,
+        filename=intent.filename,
+        media_type=intent.media_type,
+        size_bytes=intent.size_bytes,
+        sha256=(checksum[:64] if checksum else uuid.uuid4().hex),
+        status="uploaded",
+        created_by=principal.user.id,
+    )
+    session.add(attachment)
+    intent.completed_at = datetime.now(UTC)
+    await session.commit()
+    try:
+        await _enqueue(request, "process_attachment", str(attachment.id))
+    except UnavailableError:
+        pass
+    return {
+        "id": str(attachment.id),
+        "filename": attachment.filename,
+        "status": attachment.status,
+        "checksum_verified": bool(checksum),
+    }
+
+
+@router.post("/incidents/{incident_id}/continuation")
+async def continue_incident(
+    incident_id: uuid.UUID,
+    principal: Principal = Depends(require_csrf),
+    session: AsyncSession = Depends(get_db),
+):
+    """Run at most one claimed unit. This route does not enqueue Redis and does not open a new run."""
+
+    incident = await _incident_or_404(session, principal, incident_id)
+    from app.services.continuation import needs_continuation
+    from app.services.execution import execute_claimed_run
+    from app.services.runs import close_checkpointer
+    from app.services.uploads import execute_claimed_attachment
+
+    run = await session.scalar(
+        select(AgentRun)
+        .where(AgentRun.incident_id == incident.id, AgentRun.org_id == principal.org_id)
+        .order_by(AgentRun.created_at.desc())
+    )
+    events = list(
+        (
+            await session.scalars(
+                select(IncidentEvent).where(IncidentEvent.incident_id == incident.id).order_by(IncidentEvent.seq)
+            )
+        ).all()
+    )
+    approval = None
+    if run is not None:
+        approval = await session.scalar(
+            select(ApprovalRequest).where(ApprovalRequest.run_id == run.id).order_by(ApprovalRequest.created_at.desc())
+        )
+    attachments = list(
+        (await session.scalars(select(Attachment).where(Attachment.incident_id == incident.id))).all()
+    )
+    if not needs_continuation(run, events, approval, attachments, datetime.now(UTC)):
+        return {"status": "idle"}
+    if run is not None and run.status in {"queued", "running", "awaiting_input", "awaiting_approval"}:
+        result = await execute_claimed_run(str(run.id), redis=None, close_saver=close_checkpointer)
+        if result == "contended":
+            raise ConflictError("The run lock is busy. Retry shortly.", retry_after=3)
+        return {"status": result, "kind": "run", "run_id": str(run.id)}
+    waiting = next(
+        (
+            row
+            for row in attachments
+            if row.status == "uploaded"
+            or (
+                row.status == "processing"
+                and (row.lease_until is None or row.lease_until < datetime.now(UTC))
+            )
+        ),
+        None,
+    )
+    if waiting is None:
+        return {"status": "idle"}
+    result = await execute_claimed_attachment(str(waiting.id), redis=None)
+    if result == "contended":
+        raise ConflictError("The attachment lock is busy. Retry shortly.", retry_after=3)
+    return {"status": result, "kind": "attachment", "attachment_id": str(waiting.id)}
 
 
 class QuestionIn(BaseModel):
@@ -1203,6 +1422,12 @@ def _evidence_delta(report: dict, prior_report: dict, previous_exists: bool | No
     }
 
 
+def _needs_continuation(run, events, approval, attachments) -> bool:
+    from app.services.continuation import needs_continuation
+
+    return needs_continuation(run, events, approval, attachments, datetime.now(UTC))
+
+
 def _approval_dict(row: ApprovalRequest | None) -> dict | None:
     if row is None:
         return None
@@ -1218,6 +1443,22 @@ async def start_investigation(
 ):
     await _limit_investigation(request, principal)
     incident = await _incident_or_404(session, principal, incident_id)
+    locked_incident = await session.scalar(
+        select(Incident).where(Incident.id == incident.id, Incident.org_id == principal.org_id).with_for_update()
+    )
+    if locked_incident is None:
+        raise NotFoundError("Incident not found.")
+    incident = locked_incident
+    from app.services.runs import BLOCKING_RUN_STATUSES
+
+    open_run = await session.scalar(
+        select(AgentRun.id).where(
+            AgentRun.incident_id == incident.id,
+            AgentRun.status.in_(tuple(BLOCKING_RUN_STATUSES)),
+        )
+    )
+    if open_run is not None:
+        raise ConflictError("An investigation is already open for this incident.")
     settings = get_settings()
     provider = "groq" if settings.live_llm_configured else "deterministic"
     run = AgentRun(
@@ -1237,16 +1478,7 @@ async def start_investigation(
     try:
         await _enqueue(request, "run_investigation", str(run.id))
     except UnavailableError:
-        run.status = "failed"
-        run.error = "queue_unavailable"
-        run.finished_at = datetime.now(UTC)
-        from app.services.runs import restore_prior_incident
-
-        restored = await restore_prior_incident(session, incident, run.id)
-        if not restored:
-            incident.status = "failed"
-        await session.commit()
-        raise
+        return {"run_id": str(run.id), "status": "queued", "model_provider": provider, "continuation": True}
     return {"run_id": str(run.id), "status": "queued", "model_provider": provider}
 
 
@@ -1260,8 +1492,16 @@ async def decide_approval(
     session: AsyncSession = Depends(get_db),
 ):
     incident = await _incident_or_404(session, principal, incident_id)
-    approval = await session.get(ApprovalRequest, approval_id)
-    if approval is None or approval.incident_id != incident.id or approval.status != "pending":
+    approval = await session.scalar(
+        select(ApprovalRequest)
+        .where(
+            ApprovalRequest.id == approval_id,
+            ApprovalRequest.incident_id == incident.id,
+            ApprovalRequest.org_id == principal.org_id,
+        )
+        .with_for_update()
+    )
+    if approval is None or approval.status != "pending":
         raise NotFoundError("No pending approval.")
     approval.status = body.decision
     approval.resolved_at = datetime.now(UTC)
@@ -1284,13 +1524,11 @@ async def decide_approval(
         )
     )
     await session.commit()
-    await _enqueue(
-        request,
-        "resume_investigation",
-        str(approval.run_id),
-        {"decision": body.decision, "comment": body.comment},
-    )
-    return {"status": body.decision}
+    try:
+        await _enqueue(request, "resume_investigation", str(approval.run_id), {})
+    except UnavailableError:
+        pass
+    return {"status": body.decision, "run_id": str(approval.run_id)}
 
 
 @router.get("/incidents/{incident_id}/events")

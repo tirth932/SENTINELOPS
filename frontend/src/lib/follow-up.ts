@@ -40,6 +40,10 @@ export function followUpThread(events: ThreadEvent[], report: ReportSlice | null
         messages.push({ id: `ask-${event.seq}`, role: "agent", text: questions.join("\n"), at: event.created_at });
       }
     }
+    if (event.kind === "follow_up_answer") {
+      const text = textOf(event.payload.text);
+      if (text) messages.push({ id: `follow-${event.seq}`, role: "you", text, at: event.created_at });
+    }
     if (event.kind === "question") {
       const text = textOf(event.payload.text);
       if (text) messages.push({ id: `you-${event.seq}`, role: "you", text, at: event.created_at });

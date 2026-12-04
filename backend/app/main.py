@@ -27,11 +27,9 @@ from app.metrics import dec_active, inc_active, observe_http
 
 
 def _migrate() -> None:
-    from alembic.config import Config
+    from app.migrate import locked_upgrade
 
-    from alembic import command
-
-    command.upgrade(Config("alembic.ini"), "head")
+    locked_upgrade()
 
 
 async def apply_migrations(attempts: int = 30, pause: float = 1.0) -> None:
@@ -55,7 +53,17 @@ async def lifespan(app: FastAPI):
     setup_logging()
     service_var.set("sentinelops-api")
     settings = get_settings()
-    await apply_migrations()
+    import os
+
+    # Production and Vercel run `python -m app.migrate` once per deploy.
+    # Development Compose still migrates on process start so a local database can boot.
+    startup_migrations = (
+        settings.app_env != "production"
+        and not os.environ.get("VERCEL")
+        and os.environ.get("SENTINELOPS_STARTUP_MIGRATIONS", "1") != "0"
+    )
+    if startup_migrations:
+        await apply_migrations()
     import redis.asyncio as redis
     from arq import create_pool
     from arq.connections import RedisSettings

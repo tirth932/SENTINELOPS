@@ -9,27 +9,38 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import delete, select
 
-from app.db import SessionLocal
+from app.db import SessionLocal, engine
 from app.main import app
 from app.models import (
     AgentRun,
     AgentTask,
     AgentToolCall,
+    ApprovalEvent,
     ApprovalRequest,
     Attachment,
+    AuditLog,
+    ConnectorConfig,
+    Document,
+    DocumentChunk,
+    EvaluationResult,
+    EvaluationRun,
     EvidenceRecord,
     ExtractionJob,
     Incident,
     IncidentEvent,
     Membership,
     MemoryItem,
+    MemoryRelationship,
     Organization,
+    RemediationAction,
     RemediationPlan,
     RootCauseHypothesis,
     Runbook,
     Service,
     ServiceDependency,
     Session,
+    SimMutation,
+    UploadIntent,
     User,
 )
 
@@ -53,23 +64,48 @@ async def _wipe(user_id: str) -> None:
             incident_ids = list(await session.scalars(select(Incident.id).where(Incident.org_id == org_id)))
             run_ids = list(await session.scalars(select(AgentRun.id).where(AgentRun.org_id == org_id)))
             if run_ids:
+                request_ids = list(
+                    await session.scalars(select(ApprovalRequest.id).where(ApprovalRequest.run_id.in_(run_ids)))
+                )
+                if request_ids:
+                    await session.execute(delete(ApprovalEvent).where(ApprovalEvent.request_id.in_(request_ids)))
+                plan_ids = list(
+                    await session.scalars(select(RemediationPlan.id).where(RemediationPlan.run_id.in_(run_ids)))
+                )
+                if plan_ids:
+                    await session.execute(delete(RemediationAction).where(RemediationAction.plan_id.in_(plan_ids)))
                 await session.execute(delete(AgentTask).where(AgentTask.run_id.in_(run_ids)))
                 await session.execute(delete(AgentToolCall).where(AgentToolCall.run_id.in_(run_ids)))
                 await session.execute(delete(ApprovalRequest).where(ApprovalRequest.run_id.in_(run_ids)))
-                await session.execute(delete(MemoryItem).where(MemoryItem.source_run_id.in_(run_ids)))
                 await session.execute(delete(RemediationPlan).where(RemediationPlan.run_id.in_(run_ids)))
                 await session.execute(delete(RootCauseHypothesis).where(RootCauseHypothesis.run_id.in_(run_ids)))
+            await session.execute(delete(MemoryRelationship).where(MemoryRelationship.org_id == org_id))
+            await session.execute(delete(MemoryItem).where(MemoryItem.org_id == org_id))
             if incident_ids:
+                await session.execute(delete(SimMutation).where(SimMutation.incident_id.in_(incident_ids)))
                 await session.execute(delete(EvidenceRecord).where(EvidenceRecord.incident_id.in_(incident_ids)))
                 attachment_ids = list(
                     await session.scalars(select(Attachment.id).where(Attachment.incident_id.in_(incident_ids)))
                 )
                 if attachment_ids:
                     await session.execute(delete(ExtractionJob).where(ExtractionJob.attachment_id.in_(attachment_ids)))
+                await session.execute(delete(UploadIntent).where(UploadIntent.incident_id.in_(incident_ids)))
                 await session.execute(delete(Attachment).where(Attachment.incident_id.in_(incident_ids)))
                 await session.execute(delete(IncidentEvent).where(IncidentEvent.incident_id.in_(incident_ids)))
             await session.execute(delete(AgentRun).where(AgentRun.org_id == org_id))
+            if incident_ids:
+                await session.execute(delete(IncidentEvent).where(IncidentEvent.incident_id.in_(incident_ids)))
             await session.execute(delete(Incident).where(Incident.org_id == org_id))
+            document_ids = list(await session.scalars(select(Document.id).where(Document.org_id == org_id)))
+            if document_ids:
+                await session.execute(delete(DocumentChunk).where(DocumentChunk.document_id.in_(document_ids)))
+            await session.execute(delete(Document).where(Document.org_id == org_id))
+            evaluation_ids = list(await session.scalars(select(EvaluationRun.id).where(EvaluationRun.org_id == org_id)))
+            if evaluation_ids:
+                await session.execute(delete(EvaluationResult).where(EvaluationResult.run_id.in_(evaluation_ids)))
+            await session.execute(delete(EvaluationRun).where(EvaluationRun.org_id == org_id))
+            await session.execute(delete(ConnectorConfig).where(ConnectorConfig.org_id == org_id))
+            await session.execute(delete(AuditLog).where(AuditLog.org_id == org_id))
             await session.execute(delete(ServiceDependency).where(ServiceDependency.org_id == org_id))
             await session.execute(delete(Runbook).where(Runbook.org_id == org_id))
             await session.execute(delete(Service).where(Service.org_id == org_id))
@@ -81,6 +117,7 @@ async def _wipe(user_id: str) -> None:
 
 
 async def test_two_organizations_cannot_read_each_other():
+    await engine.dispose()
     stamp = uuid.uuid4().hex[:8]
     body = {"title": "Tenant boundary", "description": "This incident belongs to one organization."}
     users: list[str] = []

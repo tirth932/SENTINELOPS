@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ConflictError
@@ -15,6 +15,37 @@ from app.files.validate import extension_of, safe_filename, sha256, validate_upl
 from app.models import AgentRun, Attachment, EvidenceRecord, ExtractionJob, Incident, IncidentEvent
 from app.services.runs import append_event
 from app.storage import get_storage
+
+
+def direct_object_key(org_id: uuid.UUID, incident_id: uuid.UUID, intent_id: uuid.UUID, filename: str) -> str:
+    """Server-chosen key. Callers never accept a key from the browser."""
+
+    from app.storage import reject_unsafe_key
+
+    key = f"orgs/{org_id}/incidents/{incident_id}/{intent_id}/{safe_filename(filename)}"
+    reject_unsafe_key(key)
+    if not key.startswith(f"orgs/{org_id}/") or ".." in key.split("/"):
+        raise ValueError("Unsafe object key.")
+    return key
+
+
+def upload_evidence_key(attachment_id: uuid.UUID, index: int) -> str:
+    """Key unique to one attachment. The old 10-character hash prefix is not unique."""
+
+    key = f"ev-{attachment_id}-{index}"
+    if len(key) > 80:
+        raise ValueError("evidence key exceeds the evidence_key column")
+    return key
+
+
+def attachment_evidence_clause(attachment_id: uuid.UUID):
+    """Match this attachment's rows, including a run copy that kept the attachment id."""
+
+    token = str(attachment_id)
+    return or_(
+        EvidenceRecord.attributes["attachment_id"].astext == token,
+        EvidenceRecord.evidence_key.like(f"ev-{token}-%"),
+    )
 
 
 def _observed_at(value: object) -> datetime | None:
@@ -111,28 +142,160 @@ async def discard_unstarted_incident(session: AsyncSession, incident: Incident) 
     await session.delete(incident)
 
 
-async def extract_attachment(attachment_id: str, redis=None) -> None:
+async def extract_attachment(attachment_id: str, redis=None) -> str:
+    """Claim the attachment, then extract. A missed lock does not claim it."""
+
+    return await execute_claimed_attachment(attachment_id, redis=redis)
+
+
+async def _attachment_fence(session: AsyncSession, attachment_id: uuid.UUID, token: uuid.UUID | None) -> bool:
+    if token is None:
+        return True
+    result = await session.execute(
+        text(
+            """
+            UPDATE attachments
+            SET claim_token = :token
+            WHERE id = :id
+              AND claim_token = :token
+            RETURNING id
+            """
+        ),
+        {"id": attachment_id, "token": token},
+    )
+    if result.first() is None:
+        await session.rollback()
+        return False
+    return True
+
+
+async def _claim_attachment(session: AsyncSession, attachment_id: uuid.UUID, expired: bool) -> uuid.UUID | None:
+    token = uuid.uuid4()
+    now = datetime.now(UTC)
+    lease = now + timedelta(seconds=45)
+    if expired:
+        statement = """
+            UPDATE attachments
+            SET claim_token = :token,
+                lease_until = :lease_until
+            WHERE id = :id
+              AND status = 'processing'
+              AND (lease_until IS NULL OR lease_until < :now)
+            RETURNING claim_token
+        """
+    else:
+        statement = """
+            UPDATE attachments
+            SET status = 'processing',
+                claim_token = :token,
+                lease_until = :lease_until
+            WHERE id = :id
+              AND status = 'uploaded'
+              AND claim_token IS NULL
+            RETURNING claim_token
+        """
+    result = await session.execute(
+        text(statement),
+        {"id": attachment_id, "token": token, "lease_until": lease, "now": now},
+    )
+    if result.first() is None:
+        return None
+    await session.commit()
+    return token
+
+
+async def heartbeat_attachment(session: AsyncSession, attachment_id: uuid.UUID, token: uuid.UUID) -> bool:
+    now = datetime.now(UTC)
+    result = await session.execute(
+        text(
+            """
+            UPDATE attachments
+            SET lease_until = :lease_until
+            WHERE id = :id
+              AND claim_token = :token
+            RETURNING id
+            """
+        ),
+        {"id": attachment_id, "token": token, "lease_until": now + timedelta(seconds=45)},
+    )
+    if result.first() is None:
+        await session.rollback()
+        return False
+    await session.commit()
+    return True
+
+
+async def execute_claimed_attachment(attachment_id: str, redis=None) -> str:
+    """Non-blocking advisory lock in the existing bigint namespace, then one claim."""
+
+    import asyncio
+
     from app.db import SessionLocal
     from app.services.recovery import advisory_key
 
     parsed = uuid.UUID(attachment_id)
-    # Take the advisory lock before any row lock. The lock is held across the
-    # commit inside extraction, so the opposite order deadlocks a second extract.
     lock_key = advisory_key(parsed)
+    acquired = False
+    beat: asyncio.Task | None = None
     async with SessionLocal() as session:
-        await session.execute(text("SELECT pg_advisory_lock(:key)"), {"key": lock_key})
         try:
-            attachment = await session.scalar(
-                select(Attachment).where(Attachment.id == parsed).with_for_update()
-            )
-            if attachment is None or attachment.status == "ready":
-                return
-            await _extract_locked(session, attachment, attachment_id, redis)
+            acquired = bool(await session.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": lock_key}))
+            if not acquired:
+                return "contended"
+            token = await _claim_attachment(session, parsed, expired=False)
+            if token is None:
+                token = await _claim_attachment(session, parsed, expired=True)
+            if token is None:
+                return "not_claimed"
+            lost = asyncio.Event()
+
+            async def pulse() -> None:
+                while not lost.is_set():
+                    await asyncio.sleep(15)
+                    if lost.is_set():
+                        return
+                    async with SessionLocal() as beat_session:
+                        if not await heartbeat_attachment(beat_session, parsed, token):
+                            lost.set()
+                            return
+
+            beat = asyncio.create_task(pulse())
+            attachment = await session.get(Attachment, parsed)
+            if attachment is None:
+                return "not_claimed"
+            work = asyncio.create_task(_extract_locked(session, attachment, attachment_id, redis, token))
+            lost_wait = asyncio.create_task(lost.wait())
+            try:
+                await asyncio.wait({work, lost_wait}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                lost_wait.cancel()
+            if lost.is_set() and not work.done():
+                work.cancel()
+                try:
+                    await work
+                except asyncio.CancelledError:
+                    pass
+                return "lost"
+            await work
+            return "finished"
         finally:
-            await session.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
+            if beat is not None:
+                beat.cancel()
+                try:
+                    await beat
+                except asyncio.CancelledError:
+                    pass
+            if acquired:
+                await session.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
 
 
-async def _extract_locked(session: AsyncSession, attachment: Attachment, attachment_id: str, redis) -> None:
+async def _extract_locked(
+    session: AsyncSession,
+    attachment: Attachment,
+    attachment_id: str,
+    redis,
+    token: uuid.UUID | None = None,
+) -> None:
         job = await session.scalar(
             select(ExtractionJob).where(ExtractionJob.attachment_id == attachment.id).order_by(ExtractionJob.created_at.desc())
         )
@@ -150,7 +313,7 @@ async def _extract_locked(session: AsyncSession, attachment: Attachment, attachm
             await session.execute(
                 delete(EvidenceRecord).where(
                     EvidenceRecord.incident_id == attachment.incident_id,
-                    EvidenceRecord.evidence_key.like(f"ev-{attachment.sha256[:10]}-%"),
+                    attachment_evidence_clause(attachment.id),
                 )
             )
             fragments, injection = extract(attachment.filename, data)
@@ -175,7 +338,7 @@ async def _extract_locked(session: AsyncSession, attachment: Attachment, attachm
                     EvidenceRecord(
                         org_id=attachment.org_id,
                         incident_id=attachment.incident_id,
-                        evidence_key=f"ev-{attachment.sha256[:10]}-{index}",
+                        evidence_key=upload_evidence_key(attachment.id, index),
                         source_type=source_type,
                         source_ref=source_ref,
                         observed_at=_observed_at(fragment.get("observed_at")),
@@ -190,6 +353,8 @@ async def _extract_locked(session: AsyncSession, attachment: Attachment, attachm
             if job is not None:
                 job.status = "ready"
                 job.finished_at = datetime.now(UTC)
+            if not await _attachment_fence(session, attachment.id, token):
+                return
             await append_event(
                 session,
                 org_id=attachment.org_id,
@@ -234,4 +399,6 @@ async def _extract_locked(session: AsyncSession, attachment: Attachment, attachm
                 job.status = "failed"
                 job.detail = exc.__class__.__name__
                 job.finished_at = datetime.now(UTC)
+            if not await _attachment_fence(session, failed.id, token):
+                return
             await session.commit()

@@ -9,14 +9,12 @@ from app.logging import log, request_id_var, service_var, setup_logging
 from app.metrics import record_job, touch_worker
 from app.services.runs import (
     close_checkpointer,
-    execute_run,
     note_interruption,
     open_checkpointer,
     reconcile_attachments,
     recover_stuck_runs,
     release_attachment,
     requeue_attachments,
-    resume_run,
 )
 from app.trace import attach_traceparent, detach_traceparent
 
@@ -158,23 +156,36 @@ async def _tracked(ctx: dict, run_id: str, request_id: str, fn, traceparent: str
 
 
 async def run_investigation(ctx: dict, run_id: str, request_id: str = "", traceparent: str = "") -> None:
-    await _tracked(ctx, run_id, request_id, lambda: execute_run(run_id, redis=ctx.get("redis")), traceparent)
+    from app.services.execution import execute_claimed_run
 
-
-async def resume_investigation(
-    ctx: dict, run_id: str, decision: dict, request_id: str = "", traceparent: str = ""
-) -> None:
     await _tracked(
         ctx,
         run_id,
         request_id,
-        lambda: resume_run(run_id, decision, redis=ctx.get("redis")),
+        lambda: execute_claimed_run(run_id, redis=ctx.get("redis")),
+        traceparent,
+    )
+
+
+async def resume_investigation(
+    ctx: dict, run_id: str, decision: dict | None = None, request_id: str = "", traceparent: str = ""
+) -> None:
+    """Load the follow-up or approval from Postgres. The Redis body is not the source of truth."""
+
+    del decision
+    from app.services.execution import execute_claimed_run
+
+    await _tracked(
+        ctx,
+        run_id,
+        request_id,
+        lambda: execute_claimed_run(run_id, redis=ctx.get("redis")),
         traceparent,
     )
 
 
 async def process_attachment(ctx: dict, attachment_id: str, request_id: str = "", traceparent: str = "") -> None:
-    from app.services.uploads import extract_attachment
+    from app.services.uploads import execute_claimed_attachment
 
     token = _bind(request_id, traceparent)
     touch_worker()
@@ -183,7 +194,7 @@ async def process_attachment(ctx: dict, attachment_id: str, request_id: str = ""
     started = asyncio.get_running_loop().time()
     outcome = "completed"
     try:
-        await extract_attachment(attachment_id, redis=ctx.get("redis"))
+        await execute_claimed_attachment(attachment_id, redis=ctx.get("redis"))
     except asyncio.CancelledError:
         outcome = "interrupted"
         raise

@@ -13,7 +13,15 @@ class Base(DeclarativeBase):
 
 
 def _engine():
-    return create_async_engine(get_settings().async_database_url, pool_pre_ping=True)
+    settings = get_settings()
+    # One connection per serverless instance. Local Compose keeps a small pool.
+    serverless = settings.app_env == "production"
+    return create_async_engine(
+        settings.async_database_url,
+        pool_pre_ping=True,
+        pool_size=1 if serverless else 5,
+        max_overflow=0 if serverless else 10,
+    )
 
 
 engine = _engine()
