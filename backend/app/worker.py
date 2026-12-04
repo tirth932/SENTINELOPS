@@ -5,18 +5,22 @@ import asyncio
 from arq.connections import RedisSettings
 
 from app.config import get_settings
-from app.logging import request_id_var, service_var, setup_logging
+from app.logging import log, request_id_var, service_var, setup_logging
 from app.metrics import record_job, touch_worker
 from app.services.runs import (
     close_checkpointer,
     execute_run,
     note_interruption,
     open_checkpointer,
+    reconcile_attachments,
     recover_stuck_runs,
     release_attachment,
+    requeue_attachments,
     resume_run,
 )
 from app.trace import attach_traceparent, detach_traceparent
+
+RECONCILE_INTERVAL_SECONDS = 60
 
 
 def _bind(request_id: str, traceparent: str = "") -> object | None:
@@ -24,6 +28,41 @@ def _bind(request_id: str, traceparent: str = "") -> object | None:
     if request_id:
         request_id_var.set(request_id)
     return attach_traceparent(traceparent)
+
+
+async def reconcile_until_stopped(stop: asyncio.Event, reconcile, interval: float) -> int:
+    """Run attachment reconciliation until shutdown. The first pass waits one interval."""
+
+    passes = 0
+    while not stop.is_set():
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=interval)
+            return passes
+        except TimeoutError:
+            pass
+        try:
+            await reconcile()
+        except Exception as exc:  # noqa: BLE001 — the next pass retries after Redis returns
+            log.error(
+                "attachment_reconcile_failed",
+                error_category="worker",
+                error_type=exc.__class__.__name__,
+            )
+        passes += 1
+    return passes
+
+
+async def _attachment_reconcile_loop(stop: asyncio.Event) -> None:
+    from arq import create_pool
+
+    async def once() -> None:
+        pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
+        try:
+            await reconcile_attachments(pool)
+        finally:
+            await pool.aclose()
+
+    await reconcile_until_stopped(stop, once, RECONCILE_INTERVAL_SECONDS)
 
 
 async def startup(ctx: dict) -> None:
@@ -43,27 +82,53 @@ async def startup(ctx: dict) -> None:
         await recover_stuck_runs(pool)
     finally:
         await pool.aclose()
+    ctx["reconcile_stop"] = asyncio.Event()
+    ctx["reconcile_task"] = asyncio.create_task(_attachment_reconcile_loop(ctx["reconcile_stop"]))
 
 
 async def shutdown(ctx: dict) -> None:
+    stop = ctx.get("reconcile_stop")
+    task = ctx.get("reconcile_task")
+    if stop is not None:
+        stop.set()
+    if task is not None:
+        try:
+            await task
+        except Exception as exc:  # noqa: BLE001 — shutdown still releases in-flight work
+            log.error(
+                "attachment_reconcile_stop_failed",
+                error_category="worker",
+                error_type=exc.__class__.__name__,
+            )
     for run_id in list(ctx.get("active_runs") or []):
         await note_interruption(run_id, redis=ctx.get("redis"))
     attachments = list(ctx.get("active_attachments") or [])
+    for attachment_id in attachments:
+        await release_attachment(attachment_id)
     if attachments:
         from arq import create_pool
 
+        pool = None
         try:
             pool = await create_pool(RedisSettings.from_dsn(get_settings().redis_url))
-            try:
-                for attachment_id in attachments:
-                    await release_attachment(attachment_id)
-                    await pool.enqueue_job(
-                        "process_attachment", attachment_id, "", _job_id=f"attachment:{attachment_id}"
-                    )
-            finally:
+            failed = await requeue_attachments(pool, [str(item) for item in attachments])
+            if failed:
+                log.error(
+                    "attachment_requeue_incomplete",
+                    error_category="worker",
+                    error_type="redis_unavailable",
+                    count=len(failed),
+                )
+        except Exception as exc:  # noqa: BLE001 — shutdown still closes the worker Redis client
+            log.error(
+                "attachment_requeue_unavailable",
+                error_category="worker",
+                error_type=exc.__class__.__name__,
+                count=len(attachments),
+            )
+        finally:
+            if pool is not None:
                 await pool.aclose()
-        except Exception:  # noqa: BLE001 — shutdown still has to close Redis
-            pass
     client = ctx.get("redis")
     if client is not None:
         await client.aclose()

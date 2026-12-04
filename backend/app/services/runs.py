@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from langgraph.types import Command
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.graph import build_graph
@@ -734,6 +734,84 @@ async def release_attachment(attachment_id: str) -> None:
         await session.commit()
 
 
+async def reconcile_attachments(pool) -> dict[str, int]:
+    """Enqueue attachments Postgres still owes. A live extract keeps its advisory lock.
+
+    `skip_locked` lets two workers run this at the same time. The job id stays
+    `attachment:{id}`. This does not open the checkpointer and does not touch runs.
+    """
+
+    from app.db import SessionLocal
+    from app.models import Attachment
+    from app.services.recovery import advisory_key, attachment_needs_requeue
+
+    counts = {"attachments": 0}
+    if pool is None:
+        return counts
+    attachment_ids: list[str] = []
+    async with SessionLocal() as session:
+        claimed: set[uuid.UUID] = set()
+        uploaded = list(
+            (
+                await session.scalars(
+                    select(Attachment).where(Attachment.status == "uploaded").with_for_update(skip_locked=True)
+                )
+            ).all()
+        )
+        for attachment in uploaded:
+            if not attachment_needs_requeue(status=attachment.status, worker_holds_lock=False):
+                continue
+            claimed.add(attachment.id)
+            attachment_ids.append(str(attachment.id))
+        processing = list(
+            (
+                await session.scalars(
+                    select(Attachment).where(Attachment.status == "processing").with_for_update(skip_locked=True)
+                )
+            ).all()
+        )
+        for attachment in processing:
+            if attachment.id in claimed:
+                continue
+            key = advisory_key(attachment.id)
+            acquired = bool(await session.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": key}))
+            try:
+                if not attachment_needs_requeue(status=attachment.status, worker_holds_lock=not acquired):
+                    continue
+                attachment.status = "uploaded"
+                attachment_ids.append(str(attachment.id))
+            finally:
+                if acquired:
+                    await session.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": key})
+        await session.commit()
+    failed = await requeue_attachments(pool, attachment_ids)
+    counts["attachments"] = len(attachment_ids) - len(failed)
+    return counts
+
+
+async def requeue_attachments(pool, attachment_ids: list[str]) -> list[str]:
+    """Enqueue released attachments. A Redis failure is returned and logged, not discarded."""
+
+    failed: list[str] = []
+    for attachment_id in attachment_ids:
+        try:
+            await pool.enqueue_job(
+                "process_attachment",
+                attachment_id,
+                "",
+                _job_id=f"attachment:{attachment_id}",
+            )
+        except Exception as exc:  # noqa: BLE001 — the caller still has to finish shutdown
+            log.error(
+                "attachment_requeue_failed",
+                error_category="worker",
+                error_type=exc.__class__.__name__,
+                attachment_id=attachment_id,
+            )
+            failed.append(attachment_id)
+    return failed
+
+
 async def _enqueue_existing(pool, name: str, identifier: str) -> None:
     if pool is None:
         return
@@ -751,7 +829,6 @@ async def recover_stuck_runs(pool=None) -> dict[str, int]:
     """Resume a checkpoint once, keep a finished report, or cancel work that cannot resume."""
 
     from app.db import SessionLocal
-    from app.models import Attachment
     from app.services.recovery import checkpoint_flags, decide_recovery
 
     counts = {"resumed": 0, "cancelled": 0, "kept": 0, "requeued": 0, "attachments": 0}
@@ -763,7 +840,6 @@ async def recover_stuck_runs(pool=None) -> dict[str, int]:
     settings = get_settings()
     cutoff = datetime.now(UTC) - timedelta(seconds=settings.run_timeout_seconds)
     resume_ids: list[str] = []
-    attachment_ids: list[str] = []
     finish_later: list[tuple[str, object]] = []
     async with SessionLocal() as session:
         rows = list(
@@ -842,23 +918,13 @@ async def recover_stuck_runs(pool=None) -> dict[str, int]:
             from app.metrics import record_job
 
             record_job("cancelled", 0)
-        attachments = list(
-            (await session.scalars(select(Attachment).where(Attachment.status == "processing").with_for_update(skip_locked=True))).all()
-        )
-        for attachment in attachments:
-            created = attachment.created_at
-            if created is not None and created >= cutoff:
-                continue
-            attachment.status = "uploaded"
-            attachment_ids.append(str(attachment.id))
-            counts["attachments"] += 1
         await session.commit()
     for run_id, snapshot in finish_later:
         await _finish(run_id, snapshot, None)
     for run_id in resume_ids:
         await _enqueue_existing(pool, "run_investigation", run_id)
-    for attachment_id in attachment_ids:
-        await _enqueue_existing(pool, "process_attachment", attachment_id)
+    attachment_counts = await reconcile_attachments(pool)
+    counts["attachments"] = attachment_counts["attachments"]
     if any(counts.values()):
         log.warning("runs_recovered", error_category="worker", **{key: value for key, value in counts.items()})
     return counts

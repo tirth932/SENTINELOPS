@@ -254,6 +254,70 @@ def s3_server():
     server.shutdown()
 
 
+def _scripted_client(statuses: list[int]) -> S3Client:
+    client = S3Client("https://example.r2.cloudflarestorage.com", "bucket", "key", "secret", region="auto")
+    pending = list(statuses)
+
+    def request(method: str, key: str = "", **kwargs: object) -> object:
+        status = pending.pop(0)
+        if status >= 300:
+            raise S3Error(status, "denied")
+        return type("Response", (), {"status_code": status, "headers": {"content-length": "0"}, "text": "", "content": b""})()
+
+    client._request = request  # type: ignore[method-assign]
+    return client
+
+
+def test_ensure_bucket_uses_an_existing_bucket_without_creating_it():
+    client = _scripted_client([200])
+    client.ensure_bucket()
+    client.close()
+
+
+def test_ensure_bucket_accepts_409_when_create_loses_the_race():
+    client = _scripted_client([404, 409])
+    client.ensure_bucket()
+    client.close()
+
+
+def test_ensure_bucket_reports_403_when_the_bucket_cannot_be_confirmed():
+    client = _scripted_client([403, 403, 403])
+    with pytest.raises(S3Error) as caught:
+        client.ensure_bucket()
+    assert caught.value.status == 403
+    client.close()
+
+
+def test_ensure_bucket_reports_a_connectivity_failure():
+    client = _scripted_client([500])
+    with pytest.raises(S3Error) as caught:
+        client.ensure_bucket()
+    assert caught.value.status == 500
+    client.close()
+
+
+def test_upload_failure_is_not_reported_as_success(tmp_path: Path, monkeypatch):
+    class Broken:
+        def ensure_bucket(self) -> None:
+            return None
+
+        def put(self, key: str, data: bytes) -> None:
+            raise S3Error(403, "denied")
+
+        def delete(self, key: str) -> None:
+            return None
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("app.backup.backup_client", lambda: Broken())
+    path = tmp_path / "sentinelops_20990103T000000Z.dump"
+    path.write_bytes(b"dump")
+    with pytest.raises(S3Error) as caught:
+        upload_dump(path, revision="0005")
+    assert caught.value.status == 403
+
+
 def test_s3_upload_verifies_checksum_and_keeps_the_previous_object(tmp_path: Path, s3_server: str, monkeypatch):
     monkeypatch.setattr(
         "app.backup.get_settings",

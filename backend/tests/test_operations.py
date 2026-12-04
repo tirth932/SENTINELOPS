@@ -52,6 +52,52 @@ def test_numeric_configuration_is_rejected_when_invalid():
     with pytest.raises(ValidationError):
         Settings(database_url="postgres://localhost/sentinelops")
     with pytest.raises(ValidationError):
+        Settings(database_url="postgresql://db.example/sentinelops?sslmode=sometimes")
+
+
+def test_alembic_config_accepts_a_percent_encoded_password():
+    from alembic.config import Config
+
+    from app.config import alembic_config_url
+
+    raw = "postgresql+psycopg://app:not-a-real-secret%40word@db.example/sentinelops?sslmode=require"
+    config = Config("alembic.ini")
+    config.set_main_option("sqlalchemy.url", alembic_config_url(raw))
+    assert config.get_main_option("sqlalchemy.url") == raw
+
+
+def test_hosted_database_url_splits_ssl_parameters():
+    settings = Settings(
+        database_url=(
+            "postgresql://app:not-a-real-secret@db.example/sentinelops"
+            "?sslmode=require&channel_binding=require"
+        )
+    )
+    def query(url: str) -> dict[str, str]:
+        return dict(part.split("=", 1) for part in url.split("?", 1)[1].split("&"))
+
+    async_query = query(settings.async_database_url)
+    sync_query = query(settings.sync_database_url)
+    check_query = query(settings.checkpointer_url)
+    assert "channel_binding=require" in settings.database_url
+    assert settings.async_database_url.startswith("postgresql+asyncpg://")
+    assert settings.sync_database_url.startswith("postgresql+psycopg://")
+    assert settings.checkpointer_url.startswith("postgresql://")
+    assert "+asyncpg" not in settings.checkpointer_url
+    assert async_query["ssl"] == "require"
+    assert "sslmode" not in async_query
+    assert "channel_binding" not in async_query
+    assert sync_query["sslmode"] == "require"
+    assert sync_query["channel_binding"] == "require"
+    assert "ssl" not in sync_query
+    assert check_query == sync_query
+    again = Settings(database_url=settings.database_url)
+    assert again.checkpointer_url == settings.checkpointer_url
+    local = Settings(database_url="postgresql+asyncpg://sentinel:sentinel@localhost:5432/sentinelops")
+    assert local.database_url == "postgresql+asyncpg://sentinel:sentinel@localhost:5432/sentinelops"
+    assert local.sync_database_url == "postgresql+psycopg://sentinel:sentinel@localhost:5432/sentinelops"
+    assert local.checkpointer_url == "postgresql://sentinel:sentinel@localhost:5432/sentinelops"
+    with pytest.raises(ValidationError):
         Settings(redis_url="http://localhost:6379/0")
     with pytest.raises(ValidationError):
         Settings(run_timeout_seconds=0)

@@ -6,7 +6,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.errors import ConflictError
@@ -115,9 +115,25 @@ async def extract_attachment(attachment_id: str, redis=None) -> None:
     from app.db import SessionLocal
 
     async with SessionLocal() as session:
-        attachment = await session.get(Attachment, uuid.UUID(attachment_id))
+        attachment = await session.scalar(
+            select(Attachment).where(Attachment.id == uuid.UUID(attachment_id)).with_for_update()
+        )
         if attachment is None or attachment.status == "ready":
             return
+        from app.services.recovery import advisory_key
+
+        lock_key = advisory_key(attachment.id)
+        await session.execute(text("SELECT pg_advisory_lock(:key)"), {"key": lock_key})
+        try:
+            await session.refresh(attachment)
+            if attachment.status == "ready":
+                return
+            await _extract_locked(session, attachment, attachment_id, redis)
+        finally:
+            await session.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
+
+
+async def _extract_locked(session: AsyncSession, attachment: Attachment, attachment_id: str, redis) -> None:
         job = await session.scalar(
             select(ExtractionJob).where(ExtractionJob.attachment_id == attachment.id).order_by(ExtractionJob.created_at.desc())
         )
@@ -207,14 +223,14 @@ async def extract_attachment(attachment_id: str, redis=None) -> None:
                 outcome="error",
             )
             await session.rollback()
-            attachment = await session.get(Attachment, uuid.UUID(attachment_id))
-            if attachment is None:
+            failed = await session.get(Attachment, uuid.UUID(attachment_id))
+            if failed is None:
                 return
             job = await session.scalar(
-                select(ExtractionJob).where(ExtractionJob.attachment_id == attachment.id).order_by(ExtractionJob.created_at.desc())
+                select(ExtractionJob).where(ExtractionJob.attachment_id == failed.id).order_by(ExtractionJob.created_at.desc())
             )
-            attachment.status = "failed"
-            attachment.error = exc.__class__.__name__
+            failed.status = "failed"
+            failed.error = exc.__class__.__name__
             if job is not None:
                 job.status = "failed"
                 job.detail = exc.__class__.__name__

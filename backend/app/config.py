@@ -1,6 +1,7 @@
 """Runtime configuration. Secrets come from the environment, never from code."""
 
 from functools import lru_cache
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -11,6 +12,8 @@ _INSECURE_SECRETS = {
     "changeme",
     "secret",
 }
+_SSL_MODES = {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
+_SSL_ALIASES = {"true": "require", "1": "require", "false": "disable", "0": "disable"}
 
 
 class Settings(BaseSettings):
@@ -121,9 +124,8 @@ class Settings(BaseSettings):
     @field_validator("database_url")
     @classmethod
     def _database_url(cls, value: str) -> str:
-        if not value.startswith("postgresql+asyncpg://"):
-            raise ValueError("DATABASE_URL must start with postgresql+asyncpg://")
-        return value
+        derive_database_urls(value)
+        return value.strip()
 
     @field_validator("redis_url")
     @classmethod
@@ -187,16 +189,75 @@ class Settings(BaseSettings):
         return [item.strip() for item in self.cors_origins.split(",") if item.strip()]
 
     @property
+    def async_database_url(self) -> str:
+        async_url, _, _ = derive_database_urls(self.database_url)
+        return async_url
+
+    @property
     def sync_database_url(self) -> str:
-        return self.database_url.replace("+asyncpg", "+psycopg")
+        _, sync_url, _ = derive_database_urls(self.database_url)
+        return sync_url
 
     @property
     def checkpointer_url(self) -> str:
-        return self.database_url.replace("+asyncpg", "")
+        _, _, checkpointer_url = derive_database_urls(self.database_url)
+        return checkpointer_url
 
     @property
     def live_llm_configured(self) -> bool:
         return self.llm_provider == "groq" and bool(self.groq_api_key.strip())
+
+
+def alembic_config_url(url: str) -> str:
+    """Escape percent signs. Alembic stores the URL in ConfigParser, which treats % as interpolation."""
+
+    return url.replace("%", "%%")
+
+
+def derive_database_urls(value: str) -> tuple[str, str, str]:
+    """Return asyncpg, psycopg, and checkpointer URLs for one DATABASE_URL.
+
+    asyncpg receives ``ssl``. psycopg and the LangGraph saver receive ``sslmode``.
+    ``channel_binding`` stays on the psycopg URLs because asyncpg rejects that keyword.
+    """
+
+    raw = value.strip()
+    if raw.startswith("postgresql+asyncpg://"):
+        base = "postgresql://" + raw[len("postgresql+asyncpg://") :]
+    elif raw.startswith("postgresql://"):
+        base = raw
+    else:
+        raise ValueError("DATABASE_URL must start with postgresql+asyncpg:// or postgresql://")
+    parts = urlsplit(base)
+    if parts.scheme != "postgresql" or not parts.path or parts.path == "/":
+        raise ValueError("DATABASE_URL must include a database name.")
+    ssl_mode: str | None = None
+    kept: list[tuple[str, str]] = []
+    for key, item in parse_qsl(parts.query, keep_blank_values=True):
+        if key == "sslmode":
+            ssl_mode = item
+            continue
+        if key == "ssl":
+            if ssl_mode is None:
+                ssl_mode = _SSL_ALIASES.get(item, item)
+            continue
+        kept.append((key, item))
+    if ssl_mode is not None and ssl_mode not in _SSL_MODES:
+        raise ValueError("DATABASE_URL sslmode is not a recognized value.")
+    async_pairs = [(key, item) for key, item in kept if key != "channel_binding"]
+    sync_pairs = list(kept)
+    if ssl_mode is not None:
+        async_pairs.append(("ssl", ssl_mode))
+        sync_pairs.append(("sslmode", ssl_mode))
+
+    def build(scheme: str, query_pairs: list[tuple[str, str]]) -> str:
+        return urlunsplit((scheme, parts.netloc, parts.path, urlencode(query_pairs), ""))
+
+    return (
+        build("postgresql+asyncpg", async_pairs),
+        build("postgresql+psycopg", sync_pairs),
+        build("postgresql", sync_pairs),
+    )
 
 
 @lru_cache

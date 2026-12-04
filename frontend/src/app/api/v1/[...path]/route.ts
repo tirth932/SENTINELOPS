@@ -1,11 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const API = process.env.API_INTERNAL_URL ?? "http://localhost:8000";
+import { API_PROXY_TIMEOUT_MS, unavailableProxyResponse } from "@/lib/proxy-error";
+
+function apiBase(): string {
+  const configured = process.env.API_INTERNAL_URL?.trim();
+  if (!configured) return "http://localhost:8000";
+  return configured.replace(/\/$/, "");
+}
 
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const incoming = new URL(request.url);
-  const target = `${API}/api/v1/${path.join("/")}${incoming.search}`;
+  const target = `${apiBase()}/api/v1/${path.join("/")}${incoming.search}`;
   const headers = new Headers();
   const requestId = request.headers.get("x-request-id") || crypto.randomUUID().replaceAll("-", "");
   const correlationId = request.headers.get("x-correlation-id") || requestId;
@@ -18,13 +24,27 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const contentType = request.headers.get("content-type");
   if (contentType) headers.set("content-type", contentType);
   headers.set("accept", request.headers.get("accept") ?? "*/*");
-  const response = await fetch(target, {
-    method: request.method,
-    headers,
-    body: request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer(),
-    redirect: "manual",
-    cache: "no-store",
-  });
+  let response: Response;
+  try {
+    response = await fetch(target, {
+      method: request.method,
+      headers,
+      body: request.method === "GET" || request.method === "HEAD" ? undefined : await request.arrayBuffer(),
+      redirect: "manual",
+      cache: "no-store",
+      signal: AbortSignal.timeout(API_PROXY_TIMEOUT_MS),
+    });
+  } catch {
+    const unavailable = unavailableProxyResponse();
+    return NextResponse.json(unavailable.body, {
+      status: unavailable.status,
+      headers: {
+        "retry-after": unavailable.retryAfter,
+        "x-request-id": requestId,
+        "x-correlation-id": correlationId,
+      },
+    });
+  }
   const outbound = new Headers();
   const type = response.headers.get("content-type");
   if (type) outbound.set("content-type", type);

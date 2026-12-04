@@ -151,11 +151,31 @@ class S3Client:
         return response
 
     def ensure_bucket(self) -> None:
+        """Confirm the bucket exists. A token that cannot create buckets can still use one that does.
+
+        HTTP 409 means the bucket is already there. HTTP 403 and transport errors stay errors
+        unless a following existence check shows the bucket is readable.
+        """
+
+        try:
+            self.head_bucket()
+            return
+        except S3Error as head_error:
+            if head_error.status not in {403, 404}:
+                raise
+            create_denied = head_error.status == 403
         try:
             self._request("PUT")
-        except S3Error as exc:
-            if exc.status not in {409}:
-                raise
+        except S3Error as create_error:
+            if create_error.status == 409:
+                return
+            if create_error.status == 403 and create_denied:
+                try:
+                    self.head_bucket()
+                except S3Error:
+                    raise create_error from None
+                return
+            raise
 
     def head_bucket(self) -> None:
         self._request("HEAD")

@@ -2,6 +2,8 @@
 
 Nothing in this repository deploys itself. Push and hosting are manual.
 
+Provider choices, environment values, and the staging sequence are in `docs/STAGING_DEPLOYMENT.md`. Creating those accounts and deploying them is a separate operator step.
+
 ## Frontend on Vercel
 
 Set the project root to `frontend/`. `frontend/vercel.json` selects pnpm and `next build`.
@@ -26,7 +28,7 @@ Required environment (see `backend/.env.example`):
 
 - `APP_ENV=production`
 - `SECRET_KEY` — long random value
-- `DATABASE_URL` — `postgresql+asyncpg://...`
+- `DATABASE_URL` — `postgresql+asyncpg://...`, or a hosted `postgresql://...?sslmode=require`
 - `REDIS_URL`
 - `CORS_ORIGINS` — the public Next.js origin
 - `COOKIE_SECURE=true`

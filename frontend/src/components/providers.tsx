@@ -6,11 +6,22 @@ import { ThemeProvider, useTheme } from "next-themes";
 import { useState } from "react";
 import { Toaster } from "sonner";
 
+import { ApiError } from "@/lib/api";
+import { canAutomaticallyRetry } from "@/lib/proxy-error";
+
 export function Providers({ children }: { children: React.ReactNode }) {
   const [client] = useState(
     () =>
       new QueryClient({
-        defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false, staleTime: 5_000 } },
+        defaultOptions: {
+          queries: {
+            retry: (failureCount, error) =>
+              failureCount < 1 && (!(error instanceof ApiError) || canAutomaticallyRetry("GET", error.status)),
+            refetchOnWindowFocus: false,
+            staleTime: 5_000,
+          },
+          mutations: { retry: false },
+        },
       }),
   );
   return (

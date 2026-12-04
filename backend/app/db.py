@@ -13,7 +13,7 @@ class Base(DeclarativeBase):
 
 
 def _engine():
-    return create_async_engine(get_settings().database_url, pool_pre_ping=True)
+    return create_async_engine(get_settings().async_database_url, pool_pre_ping=True)
 
 
 engine = _engine()
