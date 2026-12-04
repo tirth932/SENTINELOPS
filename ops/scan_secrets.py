@@ -13,10 +13,27 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PRIVATE_KEY = "-----BEGIN "
 TOKEN = re.compile(r"gsk_[A-Za-z0-9]{20,}")
 AWS_KEY = re.compile(r"\bAKIA[0-9A-Z]{16}\b")
 SKIP_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".woff", ".woff2", ".ico"}
+
+
+def _pem_markers() -> tuple[str, str]:
+    """Build PEM markers at runtime so this file does not contain them."""
+    dashes = "-" * 5
+    return f"{dashes}BEGIN ", f"PRIVATE KEY{dashes}"
+
+
+def issue_kinds(text: str) -> list[str]:
+    begin, end = _pem_markers()
+    found: list[str] = []
+    if begin in text and end in text:
+        found.append("private key block")
+    if TOKEN.search(text):
+        found.append("live provider token")
+    if AWS_KEY.search(text):
+        found.append("cloud access key id")
+    return found
 
 
 def tracked_files() -> list[Path]:
@@ -48,12 +65,7 @@ def findings() -> list[str]:
         except UnicodeDecodeError:
             continue
         relative = path.relative_to(ROOT).as_posix()
-        if PRIVATE_KEY in text and "PRIVATE KEY-----" in text:
-            failed.append(f"{relative}: private key block")
-        if TOKEN.search(text):
-            failed.append(f"{relative}: live provider token")
-        if AWS_KEY.search(text):
-            failed.append(f"{relative}: cloud access key id")
+        failed.extend(f"{relative}: {kind}" for kind in issue_kinds(text))
     return failed
 
 

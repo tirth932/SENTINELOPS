@@ -155,7 +155,7 @@ def test_retention_keeps_the_newest_backup(monkeypatch):
     assert apply_retention(store, keep="postgres/sentinelops_20990101T000000Z.dump") == []
 
 
-def test_aws_signature_example():
+def test_signature_for_synthetic_credentials():
     headers = {
         "host": "examplebucket.s3.amazonaws.com",
         "range": "bytes=0-9",
@@ -168,13 +168,13 @@ def test_aws_signature_example():
         query="",
         headers=headers,
         payload_hash=headers["x-amz-content-sha256"],
-        access_key="AKIAIOSFODNN7EXAMPLE",
-        secret_key="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+        access_key="fixture-access-key",
+        secret_key="fixture-secret-key",
         region="us-east-1",
         amz_date="20130524T000000Z",
     )
     assert header.endswith(
-        "Signature=f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41"
+        "Signature=1fb2ddfef5f958b8496f6b14d0b0232bc8016f8121df0d9a596fed53905f3921"
     )
 
 

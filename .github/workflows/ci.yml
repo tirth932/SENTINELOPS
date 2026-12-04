@@ -55,22 +55,24 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
-      redis:
-        image: bitnami/redis:7.4
-        env:
-          REDIS_PASSWORD: sentinelops-dev
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli -a sentinelops-dev --no-auth-warning ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 20
     defaults:
       run:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+      - name: Start Redis
+        run: |
+          docker run -d --name sentinelops-ci-redis -p 6379:6379 \
+            redis:7.4-alpine \
+            redis-server --appendonly no --requirepass sentinelops-dev
+          for i in $(seq 1 30); do
+            if docker exec sentinelops-ci-redis redis-cli -a sentinelops-dev --no-auth-warning ping | grep -q PONG; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs sentinelops-ci-redis
+          exit 1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -96,6 +98,9 @@ jobs:
           PGDATABASE: sentinelops
           BACKUP_DIR: ${{ runner.temp }}/pgbackups
         run: bash ops/verify_restore.sh
+      - name: Stop Redis
+        if: always()
+        run: docker rm -f sentinelops-ci-redis || true
 
   frontend:
     runs-on: ubuntu-latest
@@ -105,6 +110,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -130,7 +137,10 @@ jobs:
       - name: Build backend image
         run: docker build --target runtime -t sentinelops-api:0.1.0 --build-arg GIT_SHA=${{ github.sha }} backend
       - name: Compose config
-        run: docker compose -f docker-compose.yml config >/dev/null
+        run: |
+          cp backend/.env.example backend/.env
+          trap 'rm -f backend/.env' EXIT
+          docker compose -f docker-compose.yml config >/dev/null
       - name: Runtime user
         run: |
           uid="$(docker run --rm sentinelops-api:0.1.0 python -c 'import os; print(os.getuid())')"
@@ -196,6 +206,8 @@ jobs:
           docker compose logs api
           exit 1
       - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: frontend/package.json
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
