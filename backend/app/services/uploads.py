@@ -113,20 +113,19 @@ async def discard_unstarted_incident(session: AsyncSession, incident: Incident) 
 
 async def extract_attachment(attachment_id: str, redis=None) -> None:
     from app.db import SessionLocal
+    from app.services.recovery import advisory_key
 
+    parsed = uuid.UUID(attachment_id)
+    # Take the advisory lock before any row lock. The lock is held across the
+    # commit inside extraction, so the opposite order deadlocks a second extract.
+    lock_key = advisory_key(parsed)
     async with SessionLocal() as session:
-        attachment = await session.scalar(
-            select(Attachment).where(Attachment.id == uuid.UUID(attachment_id)).with_for_update()
-        )
-        if attachment is None or attachment.status == "ready":
-            return
-        from app.services.recovery import advisory_key
-
-        lock_key = advisory_key(attachment.id)
         await session.execute(text("SELECT pg_advisory_lock(:key)"), {"key": lock_key})
         try:
-            await session.refresh(attachment)
-            if attachment.status == "ready":
+            attachment = await session.scalar(
+                select(Attachment).where(Attachment.id == parsed).with_for_update()
+            )
+            if attachment is None or attachment.status == "ready":
                 return
             await _extract_locked(session, attachment, attachment_id, redis)
         finally:
