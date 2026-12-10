@@ -18,8 +18,12 @@ describe("continuation gate", () => {
     expect(shouldContinue(true, gate, 4_000)).toBe(true);
   });
 
-  it("backs off on a server failure", () => {
+  it("backs off on a server failure and does not retry a rejection", () => {
+    const gate = createContinuationGate();
     expect(continuationDelay(503, null, 0)).toBe(5_000);
     expect(continuationDelay(200, null, 10)).toBe(10);
+    gate.waitUntil = continuationDelay(422, null, 1_000);
+    expect(shouldContinue(true, gate, 1_000)).toBe(false);
+    expect(shouldContinue(true, gate, 60_000)).toBe(false);
   });
 });

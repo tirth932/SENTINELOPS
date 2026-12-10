@@ -12,6 +12,7 @@ export function createContinuationGate(): ContinuationGate {
 export function continuationDelay(status: number, retryAfterSeconds: number | null, now: number): number {
   if (status === 409) return now + (retryAfterSeconds ?? 3) * 1000;
   if (status === 0 || status >= 500) return now + 5_000;
+  if (status >= 400) return Number.POSITIVE_INFINITY;
   return now;
 }
 
