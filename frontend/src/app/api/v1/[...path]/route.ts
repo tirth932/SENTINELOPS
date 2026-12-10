@@ -1,20 +1,32 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { API_PROXY_TIMEOUT_MS, unavailableProxyResponse } from "@/lib/proxy-error";
+import { apiUrl } from "@/lib/internal-api";
 
-function apiBase(): string {
-  const configured = process.env.API_INTERNAL_URL?.trim();
-  if (!configured) return "http://localhost:8000";
-  return configured.replace(/\/$/, "");
+function fail(requestId: string, correlationId: string) {
+  const unavailable = unavailableProxyResponse();
+  return NextResponse.json(unavailable.body, {
+    status: unavailable.status,
+    headers: {
+      "retry-after": unavailable.retryAfter,
+      "x-request-id": requestId,
+      "x-correlation-id": correlationId,
+    },
+  });
 }
 
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
   const incoming = new URL(request.url);
-  const target = `${apiBase()}/api/v1/${path.join("/")}${incoming.search}`;
-  const headers = new Headers();
   const requestId = request.headers.get("x-request-id") || crypto.randomUUID().replaceAll("-", "");
   const correlationId = request.headers.get("x-correlation-id") || requestId;
+  let target: string;
+  try {
+    target = apiUrl(request.url, `/api/v1/${path.join("/")}${incoming.search}`);
+  } catch {
+    return fail(requestId, correlationId);
+  }
+  const headers = new Headers();
   headers.set("x-request-id", requestId);
   headers.set("x-correlation-id", correlationId);
   const cookie = request.headers.get("cookie");
@@ -35,15 +47,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       signal: AbortSignal.timeout(API_PROXY_TIMEOUT_MS),
     });
   } catch {
-    const unavailable = unavailableProxyResponse();
-    return NextResponse.json(unavailable.body, {
-      status: unavailable.status,
-      headers: {
-        "retry-after": unavailable.retryAfter,
-        "x-request-id": requestId,
-        "x-correlation-id": correlationId,
-      },
-    });
+    return fail(requestId, correlationId);
   }
   const outbound = new Headers();
   const type = response.headers.get("content-type");

@@ -23,6 +23,20 @@ def _event(run_id, seq: int, kind: str):
     return SimpleNamespace(run_id=run_id, seq=seq, kind=kind)
 
 
+def test_pending_follow_up_stays_open_when_a_later_event_is_not_the_answer():
+    from app.api.v1.routes import _pending_follow_up
+
+    incident = SimpleNamespace(status="awaiting_input")
+    prompt = SimpleNamespace(kind="follow_up", seq=2, payload={"questions": ["Which line?"]})
+    later = SimpleNamespace(kind="stage", seq=3, payload={})
+    pending = _pending_follow_up(incident, [prompt, later])
+    assert pending is not None and pending["status"] == "pending"
+    answer = SimpleNamespace(kind="follow_up_answer", seq=4, payload={"text": "the timeout"})
+    assert _pending_follow_up(incident, [prompt, later, answer]) is None
+    incident.status = "needs_evidence"
+    assert _pending_follow_up(incident, [prompt]) is None
+
+
 def test_needs_continuation_for_queued_expired_and_answered_work():
     now = datetime.now(UTC)
     queued = _run("queued")

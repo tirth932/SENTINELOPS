@@ -59,41 +59,50 @@ Human answers and approval decisions are rows in Postgres. The graph thread id r
 
 ## Deployment shape
 
-Frontend: Vercel. API: Vercel serverless functions. Database: Neon direct host, not the transaction pooler, because session advisory locks do not survive the pooler. Objects: Cloudflare R2. No always-on worker and no paid plan is required by this repository.
+The Vercel project root is the repository root. `vercel.json` defines two services:
 
-Do not put the Neon pooler hostname in `DATABASE_URL` for run locks or migrations. Production and Vercel do not run Alembic on startup. Apply revisions with:
+- `frontend/` is the public Next.js service. The browser talks only to it.
+- `backend/` is a private FastAPI Python function. The entrypoint is `app.main:app`, the existing application. Vercel injects its URL as `BACKEND_URL` for Next.js server code. Local development uses `API_INTERNAL_URL` when `BACKEND_URL` is unset.
+
+There is no public FastAPI route and no always-on hosted worker. `POST /api/v1/incidents/{id}/continuation` runs the claimed work inside the Python function. The function `maxDuration` is 300 seconds, which is the Vercel Hobby maximum. The Next.js continuation proxy waits 240 seconds. A function that is stopped at that limit leaves an expired claim; the next continuation reclaims it. This is a limit, not a guarantee that every investigation finishes.
+
+Local Docker Compose is separate. It still runs Postgres, Redis, the API, and the ARQ worker. Do not remove that path for hosted deploys.
+
+Database: Neon direct host, not the transaction pooler, because session advisory locks do not survive the pooler. Production also requires TLS (`sslmode=require`, `verify-ca`, or `verify-full`). Objects: Cloudflare R2. A live upload to R2 has not been verified in this repository.
+
+Do not put the Neon pooler hostname in `DATABASE_URL`. Production and Vercel do not run Alembic on startup. Apply revisions once per deploy with:
 
 ```bash
 cd backend
 python -m app.migrate
 ```
 
-That command takes the reserved advisory lock `(1397705985, 1)` and exits if the lock is busy. It does not print the database URL. Development Compose still migrates when the API process starts. Set `SENTINELOPS_STARTUP_MIGRATIONS=0` to disable that. `docker compose --profile migrate run --rm migrate` runs the same command in Compose.
+That command takes the reserved advisory lock `(1397705985, 1)` and exits if the lock is busy. It does not print the database URL. Development Compose still migrates when the API process starts. Set `SENTINELOPS_STARTUP_MIGRATIONS=0` to disable that.
 
-Run `docs/PREFLIGHT.sql` against a copy of the target database before applying a future unique index. Revision `0007` does not add those indexes and does not delete rows.
+Production requires `LLM_PROVIDER=deterministic`. Groq is rejected, and an empty `GROQ_API_KEY` is valid. Deterministic mode does not call a model API. It uses the rules and scenario catalog already in the repository. It is not a substitute for a hosted model, and a real incident can still pause for a follow-up or finish as `needs_evidence`.
 
 ## Free-tier limits
 
 These are quotas, not a promise that the services stay free or that execution is unlimited.
 
-- Vercel Hobby: personal, non-commercial use must be confirmed against the current Vercel terms before a public multi-user demo. Function duration and included compute are capped. Past the included allowance, the deployment pauses. It is not an invoice, and it is not unlimited.
-- Neon free: compute hours and storage are capped. An always-open connection can consume the allowance. This app uses a pool of one connection on production instances and closes the checkpointer after a continuation.
-- Cloudflare R2 free allowance: storage and operation counts are capped. Uploads are limited here to 10 MB and 20 prepared uploads per organization per day.
-- Upstash or another Redis host is optional for the hosted API. Local Compose still requires Redis. Do not add a paid Redis plan for the hosted path.
+- Vercel Hobby: personal, non-commercial use must be confirmed against the current Vercel terms before a public multi-user demo. That eligibility has not been confirmed for this project. Function duration on Hobby is capped at 300 seconds. Past the included allowance, the deployment pauses.
+- Neon free: compute hours and storage are capped. This app uses a pool of one connection on production instances and closes the checkpointer after a continuation.
+- Cloudflare R2 free allowance: storage and operation counts are capped. Uploads are limited here to 10 MB and 20 prepared uploads per organization per day. Live R2 interoperability is still unverified.
+- Redis is not required for hosted continuation. Local Compose still requires Redis.
 
 ## Environment
 
 Copy `backend/.env.example` and `frontend/.env.example`. Placeholders only. Never commit real keys.
 
-Required on Vercel for the API: `APP_ENV`, `SECRET_KEY`, `DATABASE_URL`, `COOKIE_SECURE`, `SEED_DEMO`, `CORS_ORIGINS`, `STORAGE_BACKEND`. Redis is not required for continuation.
+Required on the FastAPI service: `APP_ENV`, `SECRET_KEY`, `DATABASE_URL`, `COOKIE_SECURE`, `SEED_DEMO`, `CORS_ORIGINS`, `STORAGE_BACKEND`, `LLM_PROVIDER`. Redis is not required for continuation. `SENTINELOPS_STARTUP_MIGRATIONS` stays unset or `0` in production; the function does not migrate on startup.
 
 Required for Neon: `DATABASE_URL` using the direct hostname and `sslmode=require`.
 
 Required for R2: `STORAGE_BACKEND=s3`, `STORAGE_S3_ENDPOINT`, `STORAGE_S3_BUCKET`, `STORAGE_S3_ACCESS_KEY_ID`, `STORAGE_S3_SECRET_ACCESS_KEY`, `STORAGE_S3_REGION`.
 
-Optional: `REDIS_URL` for local ARQ, `LLM_PROVIDER` and `GROQ_API_KEY` for a live model, `LANGFUSE_*` and `OTEL_ENABLED` for tracing, `BACKUP_S3_*` for backups. Leave Groq empty and `LLM_PROVIDER=deterministic` when no model key is configured.
+`LLM_PROVIDER=deterministic` in production. Leave `GROQ_API_KEY` empty. Development may still set `LLM_PROVIDER=groq`.
 
-The browser talks only to Next.js. `API_INTERNAL_URL` is server-side. There is no public API base URL.
+The browser talks only to Next.js. `BACKEND_URL` is injected by the service binding. `API_INTERNAL_URL` is the local override. Neither value is sent to the browser.
 
 ## Security
 
@@ -101,7 +110,9 @@ Sessions are httpOnly cookies. Mutations require a CSRF header. Queries are scop
 
 ## Known limits
 
-LangGraph checkpoints are not fenced by the claim token. A stale worker cannot commit the application row, but the saver can still write a checkpoint. Direct uploads are not magic-byte checked until extraction reads the object. The in-memory tool catalog is rebuilt from Postgres `sim_mutations` plus the deterministic scenario catalog. Unique indexes for one open run and one upload evidence row are documented in the preflight file and are not in revision `0007`.
+LangGraph checkpoint writes are fenced by the claim token. A stale claim cannot commit a newer checkpoint. Direct uploads are not magic-byte checked until extraction reads the object. The in-memory tool catalog is rebuilt from Postgres `sim_mutations` plus the deterministic scenario catalog. Unique indexes for one open run and one upload evidence row are documented in the preflight file and are not in revision `0007`.
+
+Event updates are a short server-sent stream of about 19 seconds. The browser reconnects with `Last-Event-ID`. The incident page also polls. The stream does not start an investigation. Vercel Hobby public-demo eligibility and a live R2 upload still have to be confirmed outside this repository.
 
 ## Tests
 

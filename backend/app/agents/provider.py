@@ -105,6 +105,10 @@ class GroqProvider:
 
 
 def build_provider(settings: Settings) -> ModelProvider:
+    if settings.app_env == "production":
+        if settings.llm_provider != "deterministic":
+            raise RuntimeError("LLM_PROVIDER must be deterministic in production.")
+        return DeterministicProvider()
     if settings.live_llm_configured:
         return GroqProvider(settings)
     return DeterministicProvider()

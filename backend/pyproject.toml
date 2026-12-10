@@ -72,6 +72,9 @@ check_untyped_defs = true
 warn_unused_ignores = false
 exclude = ["alembic/"]
 
+[tool.vercel]
+entrypoint = "app.main:app"
+
 [build-system]
 requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"

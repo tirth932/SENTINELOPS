@@ -218,10 +218,19 @@ async def _two_organizations(stamp: str, body: dict, users: list[str]) -> None:
             question = "Which log line is still missing for this tenant?"
             finished = None
             status = None
-            for _ in range(40):
+            answered = False
+            for _ in range(90):
                 detail = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_a)
                 assert detail.status_code == 200
                 status = (detail.json().get("run") or {}).get("status")
+                if status == "awaiting_input" and not answered:
+                    reply = await client.post(
+                        f"/api/v1/incidents/{incident_id}/follow-ups",
+                        json={"answer": "The redis log line is the failure."},
+                        headers=headers_a,
+                    )
+                    assert reply.status_code == 202, reply.text
+                    answered = True
                 if status in {
                     "completed",
                     "failed",

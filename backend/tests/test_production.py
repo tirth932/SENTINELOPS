@@ -123,7 +123,7 @@ def test_production_rejects_plaintext_object_storage():
             secret_key="a" * 40,
             cookie_secure=True,
             seed_demo=False,
-            database_url="postgresql+asyncpg://app:not-the-compose-password@db:5432/sentinelops",
+            database_url="postgresql+asyncpg://app:not-the-compose-password@db.example:5432/sentinelops?sslmode=require",
             llm_provider="deterministic",
             storage_backend="s3",
             storage_s3_endpoint="http://storage.internal",

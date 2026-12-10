@@ -113,7 +113,7 @@ def test_valid_production_settings_construct():
         secret_key="a" * 40,
         cookie_secure=True,
         seed_demo=False,
-        database_url="postgresql+asyncpg://app:not-the-compose-password@db:5432/sentinelops",
+        database_url="postgresql+asyncpg://app:not-the-compose-password@db.example:5432/sentinelops?sslmode=require",
         llm_provider="deterministic",
         groq_api_key="",
     )

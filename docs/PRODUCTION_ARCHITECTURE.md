@@ -10,18 +10,18 @@ flowchart LR
   nextApp --> proxy[API proxy]
   proxy --> api[FastAPI]
   api --> pg[Postgres]
-  api --> redis[Redis]
   api --> objects[Upload storage]
-  api -->|enqueue ARQ| redis
-  redis --> worker[ARQ worker]
-  worker --> graph[LangGraph]
-  graph --> evidence[Evidence engine]
-  graph --> llm[Optional Groq]
-  worker --> pg
-  worker --> objects
+  api --> graph[LangGraph continuation]
+  graph --> pg
 ```
 
-The browser talks only to Next.js. `frontend/src/app/api/v1/[...path]/route.ts` proxies `/api/v1/*` to `API_INTERNAL_URL` (default `http://localhost:8000`). It forwards the cookie, the CSRF header, and the body. It does not forward an arbitrary identity header. The session cookie is set on the Next.js response via each `Set-Cookie` value.
+Hosted requests stay on one Vercel project. The browser calls Next.js. Next.js calls the private FastAPI function at `BACKEND_URL` (locally, `API_INTERNAL_URL`). Continuation executes inside that function. Redis and the ARQ worker exist in Docker Compose only.
+
+The browser talks only to Next.js. `frontend/src/app/api/v1/[...path]/route.ts` proxies ordinary `/api/v1/*` calls and aborts them after 8 seconds. Continuation and events have their own routes so they are not cut off by that timeout. The proxy forwards the cookie, the CSRF header, and the body. It refuses a target whose host is the Next.js host. The session cookie is set on the Next.js response.
+
+Checkpoint writes go through `FencedSaver`. A stale claim cannot overwrite a newer checkpoint.
+
+Production uses `LLM_PROVIDER=deterministic` and does not construct a Groq client. Development Compose may still select Groq.
 
 Synchronous calls:
 
@@ -37,35 +37,33 @@ Asynchronous work:
 - `process_attachment` extracts an uploaded file.
 - `run_investigation` runs the LangGraph workflow.
 - `resume_investigation` continues a checkpoint after approval.
-- Redis pub/sub is published by the worker. The SSE handler still tails `incident_events` in Postgres.
+- Redis pub/sub is used by the local worker only. `GET /events` reads `incident_events` and closes after about 19 seconds.
 
-Job ids are `run:{id}`, `attachment:{id}`, and `run:{id}:resume` after an interrupt. `max_tries` is 1. A duplicate enqueue of the same id is ignored by ARQ.
+Local job ids are `run:{id}` and `attachment:{id}`. Hosted execution uses continuation instead of ARQ.
 
 ## Frontend
 
-Next.js App Router in `frontend/`. `frontend/src/proxy.ts` sends visitors without `so_session` from protected routes to `/login`. `frontend/vercel.json` selects pnpm and `next build`. The frontend is not a backend and does not open Postgres.
+Next.js App Router in `frontend/`. `frontend/src/proxy.ts` sends visitors without `so_session` from protected routes to `/login`. The Vercel configuration is the repository `vercel.json`. The frontend does not open Postgres.
 
 ## Backend API
 
-FastAPI application in `backend/app/main.py`, routes in `backend/app/api/v1/routes.py`.
+FastAPI application in `backend/app/main.py`, routes in `backend/app/api/v1/routes.py`. That same `app` is the Vercel function entrypoint.
 
-On startup the API runs Alembic `upgrade head`, opens Redis if it can, and asks `recover_stuck_runs` to look at unfinished agent runs. A failed migration prevents boot. A failed Redis connection does not. Rate limits then use a process-local window.
-
-`GET /api/v1/health` answers when the process is up. `GET /api/v1/ready` returns 200 only when Postgres, Redis, and the upload directory all answer. Otherwise it returns 503.
+Development Compose runs Alembic on startup. Production and Vercel do not. A missing Redis connection does not stop the API. `GET /api/v1/health` answers when the process is up. `GET /api/v1/ready` requires Postgres and upload storage. In production, Redis is reported but does not fail readiness. Development still reports not ready when Redis is down.
 
 ## LangGraph workflow
 
-The worker in `backend/app/worker.py` owns the graph. The API inserts an `agent_runs` row and enqueues `run_investigation`. Nodes live in `backend/app/agents/nodes.py`: supervisor, specialist analysts, correlate, verifier, remediation planner, approval, and reporter.
+Local Compose enqueues `run_investigation` on ARQ. A hosted deployment runs the same graph from `POST /continuation` inside the Python function. Nodes live in `backend/app/agents/nodes.py`.
 
-`AsyncPostgresSaver` stores checkpoints in Postgres (`backend/app/services/runs.py`). The connection string is `DATABASE_URL` with the `+asyncpg` driver removed. Startup creates the checkpoint tables.
+`FencedSaver` wraps the Postgres checkpointer. A write is accepted only while the current claim token still owns the run. The saver is opened for the run and closed afterward.
 
-Real mode with no extracted file and no live model finishes as `awaiting_configuration`. Real-mode remediation stays `executable: false`.
+Production forces deterministic mode and does not call Groq. Real-mode remediation stays `executable: false`.
 
 ## Evidence pipeline
 
 Uploads are sniffed in `backend/app/files/validate.py` before they are stored. Accepted content is UTF-8 text, JPEG, PNG, WEBP, PDF, and DOCX. Video and executable bytes are rejected. The cap is 10 MB. The object key is `{org_id}/{incident_id}/{attachment_id}{ext}`.
 
-The worker extracts text, writes `evidence_records`, and sets the attachment to `ready` or `failed`. The deterministic engine in `backend/app/evidence/` builds timelines, categories, citations, and claim checks. Claim support is token overlap, a verbatim span, a recomputed number, or membership in a causal edge. An optional Groq call may phrase a narrative. `accept_narrative` drops a narrative that cites an unknown evidence id. A provider exception leaves the deterministic report in place.
+Local Compose extracts text in the ARQ worker. The hosted function extracts during continuation. Either path writes `evidence_records` and sets the attachment to `ready` or `failed`. The deterministic engine in `backend/app/evidence/` builds timelines, categories, citations, and claim checks. Production does not ask Groq for a narrative.
 
 ## PostgreSQL
 

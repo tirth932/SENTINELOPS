@@ -741,7 +741,8 @@ async def _finish(run_id: str, snapshot, redis, claim_token: uuid.UUID | None = 
                 )
             if not await _fence(session, run.id, claim_token):
                 return
-            await session.commit()
+            run.claim_token = None
+            run.lease_until = None
             await append_event(
                 session,
                 org_id=incident.org_id,

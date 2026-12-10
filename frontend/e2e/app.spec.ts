@@ -160,7 +160,7 @@ test("protected routes redirect when signed out", async ({ page }) => {
 });
 
 test("a log upload reaches a finished investigation", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   await signIn(page);
   await dismissTour(page);
   await go(page, "New investigation");
@@ -183,6 +183,14 @@ test("a log upload reaches a finished investigation", async ({ page }) => {
   await expect(page.getByText(/upstream|timeout|supported|plausible/i).first()).toBeVisible();
   await page.reload();
   await expect(page.getByRole("button", { name: "Investigate" })).toBeEnabled({ timeout: 30_000 });
+  await page.getByRole("tab", { name: /Follow-up/ }).click();
+  const pending = page.getByLabel("Your answer");
+  if (await pending.isVisible()) {
+    await pending.fill("The checkout upstream timeout line is the failure.");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("The checkout upstream timeout line is the failure.")).toBeVisible();
+    await expect(page.getByLabel("Your question")).toBeEnabled({ timeout: 120_000 });
+  }
   await page.getByRole("tab", { name: /Follow-up/ }).click();
   const question = "Which line shows the upstream timeout?";
   await page.getByLabel("Your question").fill(question);

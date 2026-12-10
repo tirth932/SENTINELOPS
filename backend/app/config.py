@@ -174,8 +174,12 @@ class Settings(BaseSettings):
             problems.append("SEED_DEMO must be false in production.")
         if "sentinel:sentinel@" in self.database_url:
             problems.append("DATABASE_URL uses the Compose development password.")
-        if self.llm_provider == "groq" and not self.groq_api_key.strip():
-            problems.append("GROQ_API_KEY is required when LLM_PROVIDER=groq in production.")
+        if self.llm_provider != "deterministic":
+            problems.append("LLM_PROVIDER must be deterministic in production.")
+        if not _direct_database_host(self.database_url):
+            problems.append("DATABASE_URL must use the direct Postgres host, not the transaction pooler.")
+        if not _production_tls(self.database_url):
+            problems.append("DATABASE_URL must use sslmode=require, verify-ca, or verify-full in production.")
         if self.storage_backend == "s3" and self.storage_s3_endpoint.startswith("http://"):
             problems.append("STORAGE_S3_ENDPOINT must use https in production.")
         if self.backup_s3_bucket.strip() and self.backup_s3_endpoint.startswith("http://"):
@@ -206,6 +210,26 @@ class Settings(BaseSettings):
     @property
     def live_llm_configured(self) -> bool:
         return self.llm_provider == "groq" and bool(self.groq_api_key.strip())
+
+
+def _postgres_parts(url: str):
+    raw = url.strip()
+    for prefix in ("postgresql+asyncpg://", "postgresql+psycopg://"):
+        if raw.startswith(prefix):
+            raw = "postgresql://" + raw[len(prefix) :]
+            break
+    return urlsplit(raw)
+
+
+def _direct_database_host(url: str) -> bool:
+    host = _postgres_parts(url).hostname or ""
+    return "-pooler" not in host
+
+
+def _production_tls(url: str) -> bool:
+    query = dict(parse_qsl(_postgres_parts(url).query, keep_blank_values=True))
+    mode = query.get("sslmode") or _SSL_ALIASES.get(query.get("ssl", ""), query.get("ssl", ""))
+    return mode in {"require", "verify-ca", "verify-full"}
 
 
 def alembic_config_url(url: str) -> str:

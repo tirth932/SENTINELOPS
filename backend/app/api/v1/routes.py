@@ -222,7 +222,9 @@ async def ready(request: Request, session: AsyncSession = Depends(get_db)):
             rate_limit_backend = "redis"
         except Exception:
             redis_ok = False
-    status = 200 if database and redis_ok and storage_ok else 503
+    settings = get_settings()
+    redis_required = settings.app_env != "production"
+    status = 200 if database and storage_ok and (redis_ok or not redis_required) else 503
     return JSONResponse(
         {
             "status": "ready" if status == 200 else "degraded",
@@ -844,11 +846,7 @@ async def get_incident(
         ],
         "needs_continuation": _needs_continuation(run, list(events), approval, attachment_rows),
         "approval": None if incident.status == "awaiting_input" else _approval_dict(approval),
-        "follow_up": (
-            {"status": "pending", "payload": events[-1].payload}
-            if incident.status == "awaiting_input" and events and events[-1].kind == "follow_up"
-            else None
-        ),
+        "follow_up": _pending_follow_up(incident, events),
         "attachments": [
             {
                 "id": str(row.id),
@@ -1422,6 +1420,18 @@ def _evidence_delta(report: dict, prior_report: dict, previous_exists: bool | No
     }
 
 
+def _pending_follow_up(incident, events) -> dict | None:
+    if incident.status != "awaiting_input":
+        return None
+    prompts = [row for row in events if row.kind == "follow_up"]
+    if not prompts:
+        return None
+    prompt = max(prompts, key=lambda row: row.seq)
+    if any(row.kind == "follow_up_answer" and row.seq > prompt.seq for row in events):
+        return None
+    return {"status": "pending", "payload": prompt.payload}
+
+
 def _needs_continuation(run, events, approval, attachments) -> bool:
     from app.services.continuation import needs_continuation
 
@@ -1531,6 +1541,11 @@ async def decide_approval(
     return {"status": body.decision, "run_id": str(approval.run_id)}
 
 
+# The browser reconnects with Last-Event-ID. 24 ticks at 0.8s stays inside the 25s events proxy and the 300s Hobby limit.
+EVENT_STREAM_TICKS = 24
+EVENT_STREAM_INTERVAL_SECONDS = 0.8
+
+
 @router.get("/incidents/{incident_id}/events")
 async def stream_events(
     incident_id: uuid.UUID,
@@ -1550,7 +1565,7 @@ async def stream_events(
     async def generate():
         last = after
         ticks = 0
-        while ticks < 600:
+        while ticks < EVENT_STREAM_TICKS:
             if await request.is_disconnected():
                 break
             async with SessionLocal() as session:
@@ -1572,7 +1587,7 @@ async def stream_events(
                 yield f"id: {row.seq}\ndata: {json.dumps(payload)}\n\n"
             yield ": keepalive\n\n"
             ticks += 1
-            await asyncio.sleep(0.8)
+            await asyncio.sleep(EVENT_STREAM_INTERVAL_SECONDS)
 
     return StreamingResponse(generate(), media_type="text/event-stream")
 

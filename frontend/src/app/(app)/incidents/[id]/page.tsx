@@ -38,6 +38,7 @@ export default function IncidentPage() {
   const [stream, setStream] = useState<"connecting" | "live" | "reconnecting" | "paused" | "finished">("connecting");
   const primed = useRef(false);
   const continuation = useRef(createContinuationGate());
+  const [keepFollowUp, setKeepFollowUp] = useState(false);
   const query = useQuery({
     queryKey: ["incident", params.id],
     queryFn: () => api<IncidentDetail>(`/incidents/${params.id}`),
@@ -48,6 +49,9 @@ export default function IncidentPage() {
       return extracting || status === "queued" || status === "running" || status === "awaiting_approval" || status === "awaiting_input" ? 2000 : false;
     },
   });
+
+  const followPending = query.data?.follow_up?.status === "pending";
+  if (followPending && !keepFollowUp) setKeepFollowUp(true);
 
   useEffect(() => {
     const detail = query.data;
@@ -185,11 +189,13 @@ export default function IncidentPage() {
   const plan = (data.approval?.payload ?? {}) as Record<string, unknown>;
   const simulated = data.incident.mode === "sandbox" || data.incident.data_origin === "simulated";
   const running = data.run?.status === "running" || data.run?.status === "queued";
+  const answering = data.follow_up?.status === "pending";
+  const awaitingReply = (data.run?.status === "awaiting_input" || data.incident.status === "awaiting_input") && !answering;
   const flow = deriveFlowState(data.events, data.run?.status ?? null);
   const status = lookupStatus(data.run?.status || data.incident.status);
   const finished = ["completed", "resolved", "failed", "escalated", "partially_completed", "cancelled"].includes(data.run?.status || data.incident.status);
   const historical = data.report_status === "historical";
-  const tab = tabChoice ?? (data.follow_up?.status === "pending" || finished ? "follow-up" : "overview");
+  const tab = tabChoice ?? (followPending || keepFollowUp || finished ? "follow-up" : "overview");
   const liveMode = !data.run ? "idle" : pending ? "paused" : running ? stream : "finished";
   const cause = data.report.root_cause;
   const finding = explainFinding({
@@ -644,9 +650,9 @@ export default function IncidentPage() {
           <FollowUpThread
             events={data.events}
             report={data.report}
-            pending={data.follow_up?.status === "pending"}
+            pending={answering}
             busy={running}
-            waiting={running}
+            waiting={running || awaitingReply}
             onSend={(text) => (data.follow_up?.status === "pending" ? answer.mutateAsync(text) : ask.mutateAsync(text))}
           />
         </TabContent>

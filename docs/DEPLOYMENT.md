@@ -1,102 +1,74 @@
 # Deployment
 
-Nothing in this repository deploys itself. Push and hosting are manual.
+Nothing in this repository deploys itself. Do not run `vercel deploy` from these instructions. Creating the Vercel, Neon, and Cloudflare accounts, and confirming Vercel Hobby public-demo eligibility, is a separate operator step.
 
-Provider choices, environment values, and the staging sequence are in `docs/STAGING_DEPLOYMENT.md`. Creating those accounts and deploying them is a separate operator step.
+## Project layout
 
-## Frontend on Vercel
+Link the Vercel project at the repository root. `vercel.json` declares two services:
 
-Set the project root to `frontend/`. `frontend/vercel.json` selects pnpm and `next build`.
+| Service | Root | What it runs |
+|---|---|---|
+| `frontend` | `frontend/` | Public Next.js application |
+| `api` | `backend/` | Private FastAPI function, entrypoint `app.main:app` |
 
-Environment:
+The FastAPI service is not on the public internet. The frontend binding injects `BACKEND_URL`. Next.js server routes under `frontend/src/app/api/v1/` call that URL. The browser only calls the Next.js origin, so cookies stay first-party and the database URL is never sent to the browser.
 
-- `API_INTERNAL_URL` — private URL of the FastAPI service, for example `https://api.example.com`
+Local `API_INTERNAL_URL` is used when `BACKEND_URL` is unset. It must not be the Next.js origin.
 
-The browser never calls that host directly. Session cookies are set by the Next.js proxy response.
+`frontend/vercel.json` is not the project configuration. A project rooted only in `frontend/` would build Next.js and would not include the Python function.
 
-## Backend
+## Function duration
 
-Run three processes from the same image:
+Hobby functions stop at 300 seconds. `vercel.json` sets `maxDuration` to 300 on `backend/app/main.py`. That setting belongs to the Python function. The Next.js continuation route also exports `maxDuration = 300` and aborts its own fetch at 240 seconds. Ordinary API proxy calls abort at 8 seconds. The event stream is a separate route: the Python generator ends after about 19 seconds, and the Next.js events route allows 25 seconds, then the browser reconnects.
 
-- `uvicorn app.main:app --host 0.0.0.0 --port 8000`
-- `arq app.worker.WorkerSettings`
-- `python -m app.mcp_server` on a private port
+A continuation that is killed at the limit does not hold the run forever. The claim lease expires and a later continuation reclaims it. Do not treat 300 seconds as unlimited or guaranteed.
 
-Required services: Postgres 16 with pgvector, and Redis.
+## Production configuration
 
-Required environment (see `backend/.env.example`):
+Set these on the FastAPI service. Do not put secret values in the repository.
 
-- `APP_ENV=production`
-- `SECRET_KEY` — long random value
-- `DATABASE_URL` — `postgresql+asyncpg://...`, or a hosted `postgresql://...?sslmode=require`
-- `REDIS_URL`
-- `CORS_ORIGINS` — the public Next.js origin
-- `COOKIE_SECURE=true`
-- `SEED_DEMO=false` (also ignored when `APP_ENV=production`)
-- `LLM_PROVIDER` — `deterministic` or `groq`
-- `GROQ_API_KEY` and `GROQ_MODEL` when using Groq
-- `EMBEDDING_BACKEND` — `hash` or `fastembed`
+| Name | Requirement |
+|---|---|
+| `APP_ENV` | `production` |
+| `SECRET_KEY` | At least 32 characters, not a development default |
+| `DATABASE_URL` | Neon direct host, TLS required, hostname must not contain `-pooler` |
+| `COOKIE_SECURE` | `true` |
+| `SEED_DEMO` | `false` |
+| `CORS_ORIGINS` | The public Next.js origin, no trailing slash |
+| `STORAGE_BACKEND` | `s3` for R2 |
+| `STORAGE_S3_ENDPOINT` | `https://` R2 endpoint |
+| `STORAGE_S3_BUCKET` | Upload bucket, not the backup bucket |
+| `STORAGE_S3_ACCESS_KEY_ID` | R2 access key |
+| `STORAGE_S3_SECRET_ACCESS_KEY` | R2 secret |
+| `STORAGE_S3_REGION` | R2 region |
+| `LLM_PROVIDER` | `deterministic` |
+| `GROQ_API_KEY` | Empty. Production rejects `groq` |
+| `SENTINELOPS_STARTUP_MIGRATIONS` | Unset or `0`. Startup does not migrate |
+| `REDIS_URL` | Omit. Hosted continuation does not need Redis |
 
-The API applies Alembic on startup. The worker creates LangGraph checkpoint tables on startup.
+`BACKEND_URL` is injected. Do not point it at the public site.
 
-OpenTelemetry instruments FastAPI only when `OTEL_ENABLED=true`. Langfuse is used when its public key, secret key, and host are set. Both are off by default.
+Production startup fails if the provider is not deterministic, cookies are insecure, demo data would be seeded, the database uses the Compose password, the host is a pooler, or TLS is missing. The error names the variable. It does not print the value.
 
-## Health
+Deterministic mode makes no model network call. It is the rules and scenario catalog. It is not a hosted LLM.
 
-- `GET /api/v1/health` — process is up. Returns `version`, `git_sha`, and `environment`. `git_sha` is empty unless the image was built with `--build-arg GIT_SHA`.
-- `GET /api/v1/ready` — database, Redis, and the upload directory answer. HTTP 503 when any of them does not.
+## Migrations
 
-Production startup refuses a development `SECRET_KEY`, `COOKIE_SECURE=false`, `SEED_DEMO=true`, the Compose database password, and `LLM_PROVIDER=groq` with an empty key. It also refuses an `http://` object-storage or backup endpoint. See `docs/OPERATIONS.md`, `docs/DISASTER_RECOVERY.md`, and `docs/INCIDENT_RESPONSE.md`.
-
-## Environments
-
-Use a different secret, database, Redis, upload location, and provider key for each environment. Do not point staging at the production database.
-
-| Environment | APP_ENV | COOKIE_SECURE | SEED_DEMO | Data |
-| --- | --- | --- | --- | --- |
-| Development | development | false on local HTTP | true is allowed | Compose volumes on the workstation |
-| CI | development | false | false in the image health job | Job-local Postgres and Redis. Ports are on the runner, not a public host |
-| Staging | production | true | false | A database, Redis, and bucket that are not production |
-| Production | production | true | false | The operator's database, Redis, and bucket |
-
-The frontend stays on Vercel, or any Next.js host, with `API_INTERNAL_URL` set to that environment's API. The API and the ARQ worker are long-running processes. Do not put the worker on a serverless function.
-
-There is no staging host configured in this repository. Building images and writing this file does not deploy one.
-
-## Release
-
-`.github/workflows/release.yml` is manual. It tags `ghcr.io/<owner>/sentinelops-api` with the git SHA and `0.1.0`, then pushes. It does not deploy, and a pull request cannot start it.
+Run once per deploy, against the direct Neon URL, not on every function cold start:
 
 ```bash
-docker build --target runtime -t sentinelops-api:0.1.0 --build-arg GIT_SHA="$(git rev-parse HEAD)" backend
+cd backend
+python -m app.migrate
 ```
 
-## Rollback
+The command takes advisory lock `(1397705985, 1)`. Run `docs/PREFLIGHT.sql` against a copy of the database before any future unique index. Revision `0007` does not add those indexes.
 
-Run the previous image tag if the new process fails its health check before a migration commits. If Alembic already ran, the previous image may not match the schema. Restore the pre-migration dump into a new database, or add a forward migration. Do not expect an image rollback to undo the database.
+## Local Compose
 
-## Staging commands when a host exists
+`docker compose up --build` still starts Postgres, Redis, the API, and the ARQ worker. That worker is for the local machine. The hosted function does not depend on it. Development may set `LLM_PROVIDER=groq`. Production must not.
 
-These commands were not run here. They need a registry login, a Postgres 16 service with pgvector, Redis, and a place for uploads.
+## Still unverified
 
-```bash
-docker compose -f docker-compose.yml up -d postgres redis api worker
-curl -fsS https://<staging-api>/api/v1/health
-curl -fsS https://<staging-api>/api/v1/ready
-```
-
-Then sign in with a staging user, upload a synthetic log, start an investigation, ask a follow-up, and restart the worker. Do not use customer data.
-
-## Release checklist
-
-- `SECRET_KEY` rotated and not the development default
-- `COOKIE_SECURE=true` and HTTPS on the public origin
-- demo seed disabled
-- `GROQ_API_KEY` present only in the secret store
-- MCP port not exposed publicly
-- pytest green three times
-- Playwright green, including the overflow check
-- `pnpm build` succeeds
-- `ruff check` clean
-- dependency audit reviewed
-- `docs/KNOWN_LIMITATIONS.md` still matches the build
+- A real upload to the intended R2 bucket.
+- Vercel Hobby eligibility for a public multi-user demo.
+- A deployment. This repository has not been deployed by this change.
