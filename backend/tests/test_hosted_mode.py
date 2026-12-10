@@ -12,6 +12,7 @@ from pydantic import ValidationError
 from app.agents.provider import DeterministicProvider, build_provider
 from app.api.v1.routes import EVENT_STREAM_INTERVAL_SECONDS, EVENT_STREAM_TICKS
 from app.config import Settings
+from app.services.runs import investigation_model_mode
 
 
 def _production(**overrides):
@@ -26,6 +27,14 @@ def _production(**overrides):
     }
     values.update(overrides)
     return Settings(**values)
+
+
+def test_deterministic_real_runs_ask_the_operator_instead_of_demanding_groq():
+    assert (
+        investigation_model_mode(mode="real", configured_provider="deterministic", live=False) == "deterministic"
+    )
+    assert investigation_model_mode(mode="real", configured_provider="groq", live=False) == "unconfigured"
+    assert investigation_model_mode(mode="real", configured_provider="groq", live=True) == "groq"
 
 
 def test_production_deterministic_mode_starts_without_a_groq_key():

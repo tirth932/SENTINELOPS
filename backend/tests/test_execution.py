@@ -197,6 +197,27 @@ async def test_lock_contention_does_not_claim():
 
 
 @pytest.mark.asyncio
+async def test_contended_caller_does_not_close_the_shared_checkpointer():
+    runs = _Runs()
+    run_id = uuid.uuid4()
+    runs.add(run_id)
+    closed = False
+
+    async def saver():
+        nonlocal closed
+        closed = True
+
+    result = await execute_claimed_run(
+        str(run_id),
+        lock=_Lock(allow=False),
+        session_factory=_factory(runs),
+        close_saver=saver,
+    )
+    assert result == "contended"
+    assert closed is False
+
+
+@pytest.mark.asyncio
 async def test_expired_lease_can_be_claimed_again():
     runs = _Runs()
     run_id = uuid.uuid4()

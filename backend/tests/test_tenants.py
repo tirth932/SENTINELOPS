@@ -94,6 +94,9 @@ async def _wipe(user_id: str) -> None:
                 await session.execute(delete(IncidentEvent).where(IncidentEvent.incident_id.in_(incident_ids)))
             await session.execute(delete(AgentRun).where(AgentRun.org_id == org_id))
             if incident_ids:
+                await session.execute(
+                    select(Incident.id).where(Incident.id.in_(incident_ids)).with_for_update()
+                )
                 await session.execute(delete(IncidentEvent).where(IncidentEvent.incident_id.in_(incident_ids)))
             await session.execute(delete(Incident).where(Incident.org_id == org_id))
             document_ids = list(await session.scalars(select(Document.id).where(Document.org_id == org_id)))

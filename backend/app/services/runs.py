@@ -400,6 +400,16 @@ def investigation_is_open(status: str) -> bool:
     return status in BLOCKING_RUN_STATUSES
 
 
+def investigation_model_mode(*, mode: str, configured_provider: str, live: bool) -> str:
+    """A missing Groq key stays unconfigured. Deterministic mode asks the operator."""
+
+    if mode == "real" and configured_provider == "groq" and not live:
+        return "unconfigured"
+    if live:
+        return "groq"
+    return "deterministic"
+
+
 def dedupe_evidence(items: list[dict]) -> list[dict]:
     """Keep the last copy of each evidence id. Rows without an id are not stored."""
 
@@ -565,7 +575,6 @@ async def _execute_run(run_id: str, redis=None, claim_token: uuid.UUID | None = 
         detected = incident.detected_at.isoformat()
         title, description, severity = incident.title, incident.description, incident.severity
         service_name = service.key if service else ""
-        provider = run.model_provider
         from app.models import EvidenceRecord, MemoryItem
 
         memory_rows = (
@@ -611,6 +620,7 @@ async def _execute_run(run_id: str, redis=None, claim_token: uuid.UUID | None = 
     registry.budget = max(get_settings().agent_tool_budget, 8)
     emit = await _emit_factory(org_id, incident_id, uuid.UUID(run_id), redis)
     await emit({"kind": "received", "agent": "system", "message": "Incident received.", "payload": {}})
+    settings = get_settings()
     state = initial_state(
         incident_id=str(incident_id),
         run_id=run_id,
@@ -619,12 +629,10 @@ async def _execute_run(run_id: str, redis=None, claim_token: uuid.UUID | None = 
         service_name=service_name,
         severity=severity,
         detected_at=detected,
-        model_mode=(
-            "unconfigured"
-            if mode == "real" and not get_settings().live_llm_configured
-            else "groq"
-            if provider == "groq" and get_settings().live_llm_configured
-            else "deterministic"
+        model_mode=investigation_model_mode(
+            mode=mode,
+            configured_provider=settings.llm_provider,
+            live=settings.live_llm_configured,
         ),
         mode=mode,
         evidence=prior_evidence,

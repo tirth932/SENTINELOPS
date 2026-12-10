@@ -180,6 +180,7 @@ async def execute_claimed_run(
     key = run_lock_keys(parsed)
     work_task: asyncio.Task | None = None
     beat_task: asyncio.Task | None = None
+    started = False
     try:
         if not await lock.try_lock(key):
             return "contended"
@@ -193,6 +194,7 @@ async def execute_claimed_run(
                 token = await claim_if_waiting(session, parsed)
         if token is None:
             return "not_claimed"
+        started = True
         lost = asyncio.Event()
 
         async def beat() -> None:
@@ -237,7 +239,7 @@ async def execute_claimed_run(
                 await beat_task
             except asyncio.CancelledError:
                 pass
-        if close_saver is not None:
+        if close_saver is not None and started:
             await close_saver()
         if owns_lock:
             await lock.aclose()
