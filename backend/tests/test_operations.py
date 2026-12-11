@@ -116,6 +116,11 @@ def test_valid_production_settings_construct():
         database_url="postgresql+asyncpg://app:not-the-compose-password@db.example:5432/sentinelops?sslmode=require",
         llm_provider="deterministic",
         groq_api_key="",
+        storage_backend="s3",
+        storage_s3_endpoint="https://storage.example",
+        storage_s3_bucket="uploads",
+        storage_s3_access_key_id="local-access",
+        storage_s3_secret_access_key="local-secret",
     )
     assert settings.app_version == "0.1.0"
 
@@ -255,6 +260,7 @@ async def test_upload_failure_missing_file_and_org_delete(monkeypatch, tmp_path)
 
     from httpx import ASGITransport, AsyncClient
     from sqlalchemy import func, select
+    from sqlalchemy.exc import OperationalError
 
     from app.db import SessionLocal, engine
     from app.main import app
@@ -266,7 +272,7 @@ async def test_upload_failure_missing_file_and_org_delete(monkeypatch, tmp_path)
     try:
         async with SessionLocal() as session:
             await session.execute(select(func.count()).select_from(User))
-    except Exception as exc:
+    except (OSError, OperationalError) as exc:
         pytest.skip(f"Postgres is not reachable ({exc.__class__.__name__})")
 
     stamp = uuid.uuid4().hex[:8]

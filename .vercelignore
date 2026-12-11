@@ -1,0 +1,52 @@
+# Upload rules. Vercel uses this file instead of .gitignore, so the
+# repository ignore rules are repeated here. Lockfiles stay included.
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+**/.venv/
+venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+htmlcov/
+.coverage
+
+# Secrets and local env. backend/.env must not be uploaded.
+# Examples and lockfiles are not secrets.
+.env
+.env.*
+**/.env
+**/.env.*
+backend/.env
+frontend/.env.local
+*.pem
+!.env.example
+!**/.env.example
+
+# Node
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/playwright-report/
+frontend/test-results/
+frontend/blob-report/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Docker
+pgdata/
+
+# Misc
+*.tsbuildinfo
+dist/
+build/
+*.log
+
+.vercel

@@ -32,10 +32,11 @@ Set these on the FastAPI service. Do not put secret values in the repository.
 | `APP_ENV` | `production` |
 | `SECRET_KEY` | At least 32 characters, not a development default |
 | `DATABASE_URL` | Neon direct host, TLS required, hostname must not contain `-pooler` |
+| `DATABASE_URL_POOLED` | Optional. Neon transaction-pooler host for ordinary SQLAlchemy sessions. Same database name and TLS. Not used for locks, migrations, or checkpoints |
 | `COOKIE_SECURE` | `true` |
 | `SEED_DEMO` | `false` |
 | `CORS_ORIGINS` | The public Next.js origin, no trailing slash |
-| `STORAGE_BACKEND` | `s3` for R2 |
+| `STORAGE_BACKEND` | `s3`. Production rejects `local` |
 | `STORAGE_S3_ENDPOINT` | `https://` R2 endpoint |
 | `STORAGE_S3_BUCKET` | Upload bucket, not the backup bucket |
 | `STORAGE_S3_ACCESS_KEY_ID` | R2 access key |

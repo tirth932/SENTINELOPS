@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from langgraph.types import Command
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.graph import build_graph
@@ -83,6 +83,7 @@ async def open_checkpointer():
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
     settings = get_settings()
+    # One autocommit session, with pipelines. Neon's transaction pooler does not keep that session.
     _checkpointer_cm = AsyncPostgresSaver.from_conn_string(settings.checkpointer_url)
     saver = await _checkpointer_cm.__aenter__()
     await saver.setup()
@@ -900,21 +901,29 @@ async def reconcile_attachments(pool) -> dict[str, int]:
                 )
             ).all()
         )
-        for attachment in processing:
-            if attachment.id in claimed:
-                continue
-            key = advisory_key(attachment.id)
-            acquired = bool(await session.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": key}))
+        if processing:
+            from app.services.locks import DirectAdvisory
+
+            probe = DirectAdvisory(get_settings().database_url)
+            await probe.connect()
             try:
-                if not attachment_needs_requeue(status=attachment.status, worker_holds_lock=not acquired):
-                    continue
-                attachment.status = "uploaded"
-                attachment.claim_token = None
-                attachment.lease_until = None
-                attachment_ids.append(str(attachment.id))
+                for attachment in processing:
+                    if attachment.id in claimed:
+                        continue
+                    key = advisory_key(attachment.id)
+                    acquired = await probe.try_lock_bigint(key)
+                    try:
+                        if not attachment_needs_requeue(status=attachment.status, worker_holds_lock=not acquired):
+                            continue
+                        attachment.status = "uploaded"
+                        attachment.claim_token = None
+                        attachment.lease_until = None
+                        attachment_ids.append(str(attachment.id))
+                    finally:
+                        if acquired:
+                            await probe.unlock_bigint(key)
             finally:
-                if acquired:
-                    await session.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": key})
+                await probe.aclose()
         await session.commit()
     failed = await requeue_attachments(pool, attachment_ids)
     counts["attachments"] = len(attachment_ids) - len(failed)

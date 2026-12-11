@@ -138,7 +138,7 @@ One Postgres instance, one Redis instance, one API process, and one worker in th
 
 ## Secrets and ownership
 
-`SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`, `GROQ_API_KEY`, and Langfuse keys come from the environment. They are not in the frontend bundle. Structured logs redact fields whose names contain a password, token, secret, API key, or database URL. Each organization owns its rows and its upload prefix. The operator owns the host volumes.
+`SECRET_KEY`, `DATABASE_URL`, `DATABASE_URL_POOLED`, `REDIS_URL`, `GROQ_API_KEY`, and Langfuse keys come from the environment. They are not in the frontend bundle. Structured logs redact fields whose names contain a password, token, secret, API key, or database URL. `DATABASE_URL` is the direct host used for advisory locks, migrations, and the LangGraph checkpointer. `DATABASE_URL_POOLED`, when set, is only the SQLAlchemy session pool. Each organization owns its rows and its upload prefix. The operator owns the host volumes.
 
 ## Bottlenecks
 

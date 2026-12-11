@@ -932,7 +932,10 @@ async def upload_attachment(
             get_storage().delete(written_key)
         raise
     if attachment.status == "uploaded":
-        await _enqueue(request, "process_attachment", str(attachment.id))
+        try:
+            await _enqueue(request, "process_attachment", str(attachment.id))
+        except UnavailableError:
+            pass
     return {
         "id": str(attachment.id),
         "filename": attachment.filename,

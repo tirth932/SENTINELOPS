@@ -230,63 +230,70 @@ async def execute_claimed_attachment(attachment_id: str, redis=None) -> str:
 
     import asyncio
 
+    from app.config import get_settings
     from app.db import SessionLocal
+    from app.services.locks import DirectAdvisory
     from app.services.recovery import advisory_key
 
     parsed = uuid.UUID(attachment_id)
     lock_key = advisory_key(parsed)
+    guard = DirectAdvisory(get_settings().database_url)
+    await guard.connect()
     acquired = False
     beat: asyncio.Task | None = None
-    async with SessionLocal() as session:
-        try:
-            acquired = bool(await session.scalar(text("SELECT pg_try_advisory_lock(:key)"), {"key": lock_key}))
-            if not acquired:
-                return "contended"
-            token = await _claim_attachment(session, parsed, expired=False)
-            if token is None:
-                token = await _claim_attachment(session, parsed, expired=True)
-            if token is None:
-                return "not_claimed"
-            lost = asyncio.Event()
-
-            async def pulse() -> None:
-                while not lost.is_set():
-                    await asyncio.sleep(15)
-                    if lost.is_set():
-                        return
-                    async with SessionLocal() as beat_session:
-                        if not await heartbeat_attachment(beat_session, parsed, token):
-                            lost.set()
-                            return
-
-            beat = asyncio.create_task(pulse())
-            attachment = await session.get(Attachment, parsed)
-            if attachment is None:
-                return "not_claimed"
-            work = asyncio.create_task(_extract_locked(session, attachment, attachment_id, redis, token))
-            lost_wait = asyncio.create_task(lost.wait())
+    try:
+        acquired = await guard.try_lock_bigint(lock_key)
+        if not acquired:
+            return "contended"
+        async with SessionLocal() as session:
             try:
-                await asyncio.wait({work, lost_wait}, return_when=asyncio.FIRST_COMPLETED)
+                token = await _claim_attachment(session, parsed, expired=False)
+                if token is None:
+                    token = await _claim_attachment(session, parsed, expired=True)
+                if token is None:
+                    return "not_claimed"
+                lost = asyncio.Event()
+
+                async def pulse() -> None:
+                    while not lost.is_set():
+                        await asyncio.sleep(15)
+                        if lost.is_set():
+                            return
+                        async with SessionLocal() as beat_session:
+                            if not await heartbeat_attachment(beat_session, parsed, token):
+                                lost.set()
+                                return
+
+                beat = asyncio.create_task(pulse())
+                attachment = await session.get(Attachment, parsed)
+                if attachment is None:
+                    return "not_claimed"
+                work = asyncio.create_task(_extract_locked(session, attachment, attachment_id, redis, token))
+                lost_wait = asyncio.create_task(lost.wait())
+                try:
+                    await asyncio.wait({work, lost_wait}, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    lost_wait.cancel()
+                if lost.is_set() and not work.done():
+                    work.cancel()
+                    try:
+                        await work
+                    except asyncio.CancelledError:
+                        pass
+                    return "lost"
+                await work
+                return "finished"
             finally:
-                lost_wait.cancel()
-            if lost.is_set() and not work.done():
-                work.cancel()
-                try:
-                    await work
-                except asyncio.CancelledError:
-                    pass
-                return "lost"
-            await work
-            return "finished"
-        finally:
-            if beat is not None:
-                beat.cancel()
-                try:
-                    await beat
-                except asyncio.CancelledError:
-                    pass
-            if acquired:
-                await session.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": lock_key})
+                if beat is not None:
+                    beat.cancel()
+                    try:
+                        await beat
+                    except asyncio.CancelledError:
+                        pass
+                if acquired:
+                    await guard.unlock_bigint(lock_key)
+    finally:
+        await guard.aclose()
 
 
 async def _extract_locked(

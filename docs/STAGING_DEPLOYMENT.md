@@ -55,7 +55,7 @@ Neon free compute and storage are capped. An always-open connection can spend th
 
 ## Objects
 
-Set `STORAGE_BACKEND=s3` and the `STORAGE_S3_*` variables to the upload bucket. The endpoint must be `https`. Production rejects `http://`. Completion checks size, content type, and the object key. A live presigned upload to R2 is still an open verification step.
+Set `STORAGE_BACKEND=s3` and the `STORAGE_S3_*` variables to the upload bucket. The endpoint must be `https`. Production rejects `local` and `http://`. Completion checks size, content type, and the object key. A live presigned upload to R2 is still an open verification step.
 
 ## Events
 

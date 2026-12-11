@@ -15,7 +15,13 @@ from app.services.execution import (
     heartbeat,
     require_claim,
 )
-from app.services.locks import MIGRATION_LOCK, direct_lock_dsn, run_lock_keys, signed_int32
+from app.services.locks import (
+    MIGRATION_LOCK,
+    DirectRunLock,
+    direct_lock_dsn,
+    run_lock_keys,
+    signed_int32,
+)
 from app.worker import WorkerSettings, run_investigation
 
 
@@ -355,3 +361,227 @@ async def test_worker_run_uses_the_claimed_execution(monkeypatch):
     monkeypatch.setattr("app.services.execution.execute_claimed_run", fake)
     await run_investigation({"active_runs": set()}, "run-1", "")
     assert seen == {"run_id": "run-1", "redis": "none"}
+
+
+class _Conn:
+    def __init__(self, fail_unlock: bool = False):
+        self.fail_unlock = fail_unlock
+        self.calls: list[str] = []
+        self.closed = False
+        self.inflight = 0
+        self.peak = 0
+
+    async def fetchval(self, sql, *args):
+        del args
+        self.inflight += 1
+        self.peak = max(self.peak, self.inflight)
+        await asyncio.sleep(0.01)
+        self.inflight -= 1
+        self.calls.append(sql)
+        if self.fail_unlock and "unlock" in sql:
+            raise RuntimeError("unlock failed")
+        return True
+
+    async def close(self):
+        self.closed = True
+
+
+def _open_lock(conn: _Conn) -> DirectRunLock:
+    lock = DirectRunLock("postgresql+asyncpg://user:secret-value@postgres:5432/sentinelops")
+    lock._connection._conn = conn
+    return lock
+
+
+@pytest.mark.asyncio
+async def test_direct_lock_acquires_unlocks_once_and_closes():
+    from app.services.locks import DirectRunLock
+
+    conn = _Conn()
+    lock = _open_lock(conn)
+    key = (1, 2)
+    assert await lock.try_lock(key) is True
+    await lock.unlock(key)
+    await lock.unlock(key)
+    assert sum("pg_advisory_unlock" in sql for sql in conn.calls) == 1
+    await lock.aclose()
+    assert conn.closed
+    assert isinstance(lock, DirectRunLock)
+
+
+@pytest.mark.asyncio
+async def test_direct_lock_closes_when_unlock_fails():
+    conn = _Conn(fail_unlock=True)
+    lock = _open_lock(conn)
+    assert await lock.try_lock((1, 2)) is True
+    with pytest.raises(RuntimeError, match="unlock failed"):
+        await lock.aclose()
+    assert conn.closed
+
+
+@pytest.mark.asyncio
+async def test_one_direct_connection_serializes_lock_queries():
+    conn = _Conn()
+    lock = _open_lock(conn)
+    await asyncio.gather(lock.try_lock((1, 1)), lock.try_lock((2, 2)))
+    assert conn.peak == 1
+
+
+@pytest.mark.asyncio
+async def test_connect_failure_does_not_include_the_password(monkeypatch):
+    import asyncpg
+
+    async def fail(dsn, *args, **kwargs):
+        del args, kwargs
+        raise OSError(f"could not connect to {dsn}")
+
+    monkeypatch.setattr(asyncpg, "connect", fail)
+    from app.services.locks import DirectRunLock
+
+    lock = DirectRunLock("postgresql+asyncpg://user:secret-value@postgres:5432/sentinelops")
+    with pytest.raises(RuntimeError, match="redacted") as raised:
+        await lock.connect()
+    assert "secret-value" not in str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_graph_exception_still_unlocks(monkeypatch):
+    runs = _Runs()
+    run_id = uuid.uuid4()
+    runs.add(run_id)
+
+    async def work(*args, **kwargs):
+        del args, kwargs
+        raise RuntimeError("graph broke")
+
+    monkeypatch.setattr("app.services.runs.execute_run", work)
+    lock = _Lock()
+    with pytest.raises(RuntimeError, match="graph broke"):
+        await execute_claimed_run(str(run_id), lock=lock, session_factory=_factory(runs), heartbeat_seconds=30)
+    assert lock.events[-1][0] == "unlock"
+    assert ("close", None) not in lock.events
+
+
+@pytest.mark.asyncio
+async def test_saver_failure_still_releases_an_owned_lock(monkeypatch):
+    runs = _Runs()
+    run_id = uuid.uuid4()
+    runs.add(run_id)
+    closed: list[bool] = []
+
+    class Owned:
+        def __init__(self, database_url: str):
+            del database_url
+
+        async def connect(self):
+            return None
+
+        async def try_lock(self, key):
+            del key
+            return True
+
+        async def aclose(self):
+            closed.append(True)
+
+    async def work(*args, **kwargs):
+        del args, kwargs
+
+    async def saver():
+        raise RuntimeError("saver broke")
+
+    monkeypatch.setattr("app.services.locks.DirectRunLock", Owned)
+    monkeypatch.setattr("app.services.runs.execute_run", work)
+    with pytest.raises(RuntimeError, match="saver broke"):
+        await execute_claimed_run(str(run_id), session_factory=_factory(runs), close_saver=saver, heartbeat_seconds=30)
+    assert closed == [True]
+
+
+@pytest.mark.asyncio
+async def test_graph_exception_is_not_replaced_by_saver_cleanup(monkeypatch):
+    runs = _Runs()
+    run_id = uuid.uuid4()
+    runs.add(run_id)
+
+    async def work(*args, **kwargs):
+        del args, kwargs
+        raise RuntimeError("graph broke")
+
+    async def saver():
+        raise RuntimeError("saver broke")
+
+    monkeypatch.setattr("app.services.runs.execute_run", work)
+    lock = _Lock()
+    with pytest.raises(RuntimeError, match="graph broke"):
+        await execute_claimed_run(
+            str(run_id),
+            lock=lock,
+            session_factory=_factory(runs),
+            close_saver=saver,
+            heartbeat_seconds=30,
+        )
+    assert lock.events[-1][0] == "unlock"
+
+
+@pytest.mark.asyncio
+async def test_unclaimed_run_releases_the_lock_without_starting_the_graph(monkeypatch):
+    runs = _Runs()
+    run_id = uuid.uuid4()
+    runs.add(
+        run_id,
+        status="awaiting_input",
+        claim_token=uuid.uuid4(),
+        lease_until=datetime.now(UTC) + timedelta(seconds=30),
+    )
+
+    async def not_waiting(*args, **kwargs):
+        del args, kwargs
+        return None
+
+    async def fail_if_called(*args, **kwargs):
+        del args, kwargs
+        raise AssertionError("graph ran")
+
+    monkeypatch.setattr("app.services.resume.claim_if_waiting", not_waiting)
+    monkeypatch.setattr("app.services.runs.execute_run", fail_if_called)
+    lock = _Lock()
+    result = await execute_claimed_run(str(run_id), lock=lock, session_factory=_factory(runs), heartbeat_seconds=30)
+    assert result == "not_claimed"
+    assert lock.events[-1][0] == "unlock"
+    assert ("close", None) not in lock.events
+
+
+@pytest.mark.asyncio
+async def test_concurrent_owned_executions_close_their_own_locks(monkeypatch):
+    runs = _Runs()
+    first_id, second_id = uuid.uuid4(), uuid.uuid4()
+    runs.add(first_id)
+    runs.add(second_id)
+    closed: list[int] = []
+
+    class Owned:
+        minted = 0
+
+        def __init__(self, database_url: str):
+            del database_url
+            Owned.minted += 1
+            self.identity = Owned.minted
+
+        async def connect(self):
+            return None
+
+        async def try_lock(self, key):
+            del key
+            return True
+
+        async def aclose(self):
+            closed.append(self.identity)
+
+    async def work(*args, **kwargs):
+        del args, kwargs
+
+    monkeypatch.setattr("app.services.locks.DirectRunLock", Owned)
+    monkeypatch.setattr("app.services.runs.execute_run", work)
+    await asyncio.gather(
+        execute_claimed_run(str(first_id), session_factory=_factory(runs), heartbeat_seconds=30),
+        execute_claimed_run(str(second_id), session_factory=_factory(runs), heartbeat_seconds=30),
+    )
+    assert sorted(closed) == [1, 2]

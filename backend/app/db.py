@@ -14,13 +14,16 @@ class Base(DeclarativeBase):
 
 def _engine():
     settings = get_settings()
-    # One connection per serverless instance. Local Compose keeps a small pool.
+    # One SQLAlchemy connection per serverless instance. Local Compose keeps a small pool.
+    # Session advisory locks and the LangGraph checkpointer do not use this engine.
     serverless = settings.app_env == "production"
+    pooled = bool(settings.database_url_pooled)
     return create_async_engine(
-        settings.async_database_url,
+        settings.engine_async_url,
         pool_pre_ping=True,
         pool_size=1 if serverless else 5,
         max_overflow=0 if serverless else 10,
+        connect_args={"statement_cache_size": 0} if pooled else {},
     )
 
 

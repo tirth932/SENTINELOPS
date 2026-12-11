@@ -39,3 +39,6 @@ pgdata/
 dist/
 build/
 *.log
+
+.vercel
+.env*

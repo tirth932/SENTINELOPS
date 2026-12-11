@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     git_sha: str = ""
     secret_key: str = "dev-only-change-me"
     database_url: str = "postgresql+asyncpg://sentinel:sentinel@localhost:5432/sentinelops"
+    database_url_pooled: str = ""
     redis_url: str = "redis://localhost:6379/0"
     cors_origins: str = "http://localhost:3000"
     cookie_secure: bool = False
@@ -125,7 +126,21 @@ class Settings(BaseSettings):
     @classmethod
     def _database_url(cls, value: str) -> str:
         derive_database_urls(value)
+        if not _direct_database_host(value):
+            raise ValueError("DATABASE_URL must use the direct Postgres host, not the transaction pooler.")
         return value.strip()
+
+    @field_validator("database_url_pooled")
+    @classmethod
+    def _database_url_pooled(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            return ""
+        derive_database_urls(cleaned)
+        host = (_postgres_parts(cleaned).hostname or "").lower()
+        if "-pooler" not in host:
+            raise ValueError("DATABASE_URL_POOLED must use the Neon transaction pooler hostname.")
+        return cleaned
 
     @field_validator("redis_url")
     @classmethod
@@ -163,6 +178,8 @@ class Settings(BaseSettings):
             and self.backup_s3_secret_access_key.strip()
         ):
             raise ValueError("BACKUP_S3_BUCKET requires an endpoint and keys.")
+        if self.database_url_pooled and _database_name(self.database_url) != _database_name(self.database_url_pooled):
+            raise ValueError("DATABASE_URL_POOLED must use the same database name as DATABASE_URL.")
         if self.app_env != "production":
             return self
         problems: list[str] = []
@@ -176,11 +193,17 @@ class Settings(BaseSettings):
             problems.append("DATABASE_URL uses the Compose development password.")
         if self.llm_provider != "deterministic":
             problems.append("LLM_PROVIDER must be deterministic in production.")
-        if not _direct_database_host(self.database_url):
-            problems.append("DATABASE_URL must use the direct Postgres host, not the transaction pooler.")
         if not _production_tls(self.database_url):
             problems.append("DATABASE_URL must use sslmode=require, verify-ca, or verify-full in production.")
-        if self.storage_backend == "s3" and self.storage_s3_endpoint.startswith("http://"):
+        if "sentinel:sentinel@" in self.database_url_pooled:
+            problems.append("DATABASE_URL_POOLED uses the Compose development password.")
+        if self.database_url_pooled and not _production_tls(self.database_url_pooled):
+            problems.append(
+                "DATABASE_URL_POOLED must use sslmode=require, verify-ca, or verify-full in production."
+            )
+        if self.storage_backend != "s3":
+            problems.append("STORAGE_BACKEND must be s3 in production.")
+        elif self.storage_s3_endpoint.startswith("http://"):
             problems.append("STORAGE_S3_ENDPOINT must use https in production.")
         if self.backup_s3_bucket.strip() and self.backup_s3_endpoint.startswith("http://"):
             problems.append("BACKUP_S3_ENDPOINT must use https in production.")
@@ -208,6 +231,15 @@ class Settings(BaseSettings):
         return checkpointer_url
 
     @property
+    def engine_async_url(self) -> str:
+        """SQLAlchemy URL. The pooler is used only when DATABASE_URL_POOLED is set."""
+
+        if self.database_url_pooled:
+            async_url, _, _ = derive_database_urls(self.database_url_pooled)
+            return async_url
+        return self.async_database_url
+
+    @property
     def live_llm_configured(self) -> bool:
         return self.llm_provider == "groq" and bool(self.groq_api_key.strip())
 
@@ -224,6 +256,10 @@ def _postgres_parts(url: str):
 def _direct_database_host(url: str) -> bool:
     host = _postgres_parts(url).hostname or ""
     return "-pooler" not in host
+
+
+def _database_name(url: str) -> str:
+    return (_postgres_parts(url).path or "").rstrip("/").rsplit("/", 1)[-1]
 
 
 def _production_tls(url: str) -> bool:

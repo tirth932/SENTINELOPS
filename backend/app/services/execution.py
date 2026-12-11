@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.logging import log
 
 LEASE_SECONDS = 45
 HEARTBEAT_SECONDS = 15
@@ -176,12 +179,13 @@ async def execute_claimed_run(
         from app.config import get_settings
 
         lock = DirectRunLock(get_settings().database_url)
-        await lock.connect()
     key = run_lock_keys(parsed)
     work_task: asyncio.Task | None = None
     beat_task: asyncio.Task | None = None
     started = False
     try:
+        if owns_lock:
+            await lock.connect()
         if not await lock.try_lock(key):
             return "contended"
         async with session_factory() as session:
@@ -227,6 +231,8 @@ async def execute_claimed_run(
         await work_task
         return "finished"
     finally:
+        original = sys.exc_info()[1]
+        deferred: BaseException | None = None
         if work_task is not None and not work_task.done():
             work_task.cancel()
             try:
@@ -239,9 +245,24 @@ async def execute_claimed_run(
                 await beat_task
             except asyncio.CancelledError:
                 pass
-        if close_saver is not None and started:
-            await close_saver()
-        if owns_lock:
-            await lock.aclose()
-        else:
-            await lock.unlock(key)
+        try:
+            if close_saver is not None and started:
+                await close_saver()
+        except (Exception, asyncio.CancelledError) as exc:
+            deferred = exc
+        try:
+            if owns_lock:
+                await lock.aclose()
+            else:
+                await lock.unlock(key)
+        except (Exception, asyncio.CancelledError) as exc:
+            if deferred is None or isinstance(exc, asyncio.CancelledError):
+                deferred = exc
+            else:
+                log.warning("run_lock_release_failed", error_category="lock", error_type=type(exc).__name__)
+        if isinstance(deferred, asyncio.CancelledError):
+            raise deferred
+        if deferred is not None and original is None:
+            raise deferred
+        if deferred is not None:
+            log.warning("run_cleanup_suppressed", error_category="lock", error_type=type(deferred).__name__)

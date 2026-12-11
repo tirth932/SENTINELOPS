@@ -86,3 +86,70 @@ async def test_rejected_run_enqueue_is_an_error():
 @pytest.mark.asyncio
 async def test_duplicate_attachment_job_id_is_already_queued():
     await _enqueue(_request(_Pool(None)), "process_attachment", str(uuid.uuid4()))
+
+
+@pytest.mark.asyncio
+async def test_multipart_upload_stays_uploaded_when_enqueue_fails(monkeypatch):
+    from datetime import UTC, datetime
+
+    from app.api.v1.routes import upload_attachment
+    from app.services.continuation import needs_continuation
+
+    attachment = SimpleNamespace(
+        id=uuid.uuid4(),
+        object_key="org/incident/notes.txt",
+        filename="notes.txt",
+        status="uploaded",
+        media_type="text/plain",
+        size_bytes=4,
+    )
+    session = SimpleNamespace(committed=False, rolled_back=False)
+
+    async def commit():
+        session.committed = True
+
+    async def rollback():
+        session.rolled_back = True
+
+    session.commit = commit
+    session.rollback = rollback
+
+    async def read_upload(file):
+        del file
+        return b"note"
+
+    async def store_upload(*args, **kwargs):
+        del args, kwargs
+        return attachment
+
+    async def limit(*args, **kwargs):
+        del args, kwargs
+
+    async def incident(*args, **kwargs):
+        del args, kwargs
+        return SimpleNamespace(id=uuid.uuid4())
+
+    async def enqueue(*args, **kwargs):
+        del args, kwargs
+        raise UnavailableError("The job queue is unavailable.")
+
+    monkeypatch.setattr("app.files.validate.read_upload", read_upload)
+    monkeypatch.setattr("app.services.uploads.store_upload", store_upload)
+    monkeypatch.setattr("app.api.v1.routes._limit_investigation", limit)
+    monkeypatch.setattr("app.api.v1.routes._incident_or_404", incident)
+    monkeypatch.setattr("app.api.v1.routes._enqueue", enqueue)
+
+    body = await upload_attachment(
+        uuid.uuid4(),
+        _request(None),
+        SimpleNamespace(filename="notes.txt"),
+        SimpleNamespace(user=SimpleNamespace(id=uuid.uuid4())),
+        session,
+    )
+
+    assert session.committed is True
+    assert session.rolled_back is False
+    assert attachment.status == "uploaded"
+    assert body["status"] == "uploaded"
+    assert body["id"] == str(attachment.id)
+    assert needs_continuation(None, [], None, [attachment], datetime.now(UTC)) is True

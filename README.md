@@ -68,9 +68,9 @@ There is no public FastAPI route and no always-on hosted worker. `POST /api/v1/i
 
 Local Docker Compose is separate. It still runs Postgres, Redis, the API, and the ARQ worker. Do not remove that path for hosted deploys.
 
-Database: Neon direct host, not the transaction pooler, because session advisory locks do not survive the pooler. Production also requires TLS (`sslmode=require`, `verify-ca`, or `verify-full`). Objects: Cloudflare R2. A live upload to R2 has not been verified in this repository.
+Database: `DATABASE_URL` is the Neon direct host. Session advisory locks, Alembic, and the LangGraph checkpointer use it, because the checkpointer holds one autocommit connection and uses pipelines. `DATABASE_URL_POOLED`, when set, is only the SQLAlchemy engine for short transactions. Production also requires TLS (`sslmode=require`, `verify-ca`, or `verify-full`). Objects: Cloudflare R2. A live upload to R2 has not been verified in this repository.
 
-Do not put the Neon pooler hostname in `DATABASE_URL`. Production and Vercel do not run Alembic on startup. Apply revisions once per deploy with:
+Do not put the Neon pooler hostname in `DATABASE_URL`. Leave `DATABASE_URL_POOLED` empty for Compose. Production and Vercel do not run Alembic on startup. Apply revisions once per deploy with:
 
 ```bash
 cd backend
@@ -96,9 +96,9 @@ Copy `backend/.env.example` and `frontend/.env.example`. Placeholders only. Neve
 
 Required on the FastAPI service: `APP_ENV`, `SECRET_KEY`, `DATABASE_URL`, `COOKIE_SECURE`, `SEED_DEMO`, `CORS_ORIGINS`, `STORAGE_BACKEND`, `LLM_PROVIDER`. Redis is not required for continuation. `SENTINELOPS_STARTUP_MIGRATIONS` stays unset or `0` in production; the function does not migrate on startup.
 
-Required for Neon: `DATABASE_URL` using the direct hostname and `sslmode=require`.
+Required for Neon: `DATABASE_URL` using the direct hostname and `sslmode=require`. `DATABASE_URL_POOLED` is optional and must use the `-pooler` hostname when set.
 
-Required for R2: `STORAGE_BACKEND=s3`, `STORAGE_S3_ENDPOINT`, `STORAGE_S3_BUCKET`, `STORAGE_S3_ACCESS_KEY_ID`, `STORAGE_S3_SECRET_ACCESS_KEY`, `STORAGE_S3_REGION`.
+Required for R2: `STORAGE_BACKEND=s3`, `STORAGE_S3_ENDPOINT`, `STORAGE_S3_BUCKET`, `STORAGE_S3_ACCESS_KEY_ID`, `STORAGE_S3_SECRET_ACCESS_KEY`, `STORAGE_S3_REGION`. Production rejects `STORAGE_BACKEND=local`.
 
 `LLM_PROVIDER=deterministic` in production. Leave `GROQ_API_KEY` empty. Development may still set `LLM_PROVIDER=groq`.
 

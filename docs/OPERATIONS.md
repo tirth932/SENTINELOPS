@@ -190,4 +190,4 @@ To roll back an application image, run the previous git SHA or the previous imag
 - `GET /api/v1/metrics` exposes counters and histograms. Labels are status class, job outcome, and investigation outcome. They are not user, incident, request, or organization ids. Worker counters are written to Redis when Redis answers, so the API process can scrape them. HTTP counters stay in the API process.
 - `GET /api/v1/diagnostics` requires a session. The body is an allow-list: version, revision, and dependency booleans. It does not include URLs or keys.
 - Structured logs add `version`, `git_sha`, and `correlation_id`. The Next.js proxy sends `x-request-id` and `x-correlation-id`. The worker accepts a `traceparent` argument on each job.
-- `STORAGE_BACKEND=s3` and `BACKUP_S3_BUCKET` are optional. Empty backup settings keep the directory copy. See `docs/DISASTER_RECOVERY.md`.
+- Production requires `STORAGE_BACKEND=s3`. `BACKUP_S3_BUCKET` stays optional. Empty backup settings keep the directory copy. See `docs/DISASTER_RECOVERY.md`.
