@@ -32,10 +32,7 @@ async def get_db(session: AsyncSession = Depends(get_session)) -> AsyncSession:
     return session
 
 
-async def get_principal(
-    request: Request,
-    session: AsyncSession = Depends(get_db),
-) -> Principal:
+async def _load_principal(request: Request, session: AsyncSession) -> Principal:
     raw = request.cookies.get(SESSION_COOKIE)
     if not raw:
         raise AuthError()
@@ -47,6 +44,30 @@ async def get_principal(
     if user is None or membership is None:
         raise AuthError()
     return Principal(user=user, org_id=membership.org_id, role=membership.role, session=stored)
+
+
+async def get_principal(
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+) -> Principal:
+    return await _load_principal(request, session)
+
+
+async def get_stream_db(session: AsyncSession = Depends(get_session, scope="function")) -> AsyncSession:
+    """Close before a StreamingResponse is iterated.
+
+    Yield dependencies default to request scope, which stays open until the
+    response finishes. Function scope exits when the endpoint returns, so the
+    one production connection is free before the SSE body runs.
+    """
+    return session
+
+
+async def get_stream_principal(
+    request: Request,
+    session: AsyncSession = Depends(get_stream_db),
+) -> Principal:
+    return await _load_principal(request, session)
 
 
 async def require_csrf(request: Request, principal: Principal = Depends(get_principal)) -> Principal:

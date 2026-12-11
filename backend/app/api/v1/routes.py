@@ -14,7 +14,16 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import CSRF_COOKIE, SESSION_COOKIE, Principal, get_db, get_principal, require_csrf
+from app.api.deps import (
+    CSRF_COOKIE,
+    SESSION_COOKIE,
+    Principal,
+    get_db,
+    get_principal,
+    get_stream_db,
+    get_stream_principal,
+    require_csrf,
+)
 from app.config import get_settings
 from app.errors import AppError, ConflictError, NotFoundError, RateLimitError, UnavailableError
 from app.evaluation.execute import run_scenario, score
@@ -1553,7 +1562,8 @@ EVENT_STREAM_INTERVAL_SECONDS = 0.8
 async def stream_events(
     incident_id: uuid.UUID,
     request: Request,
-    principal: Principal = Depends(get_principal),
+    principal: Principal = Depends(get_stream_principal),
+    session: AsyncSession = Depends(get_stream_db),
     after: int = 0,
 ):
     from app.db import SessionLocal
@@ -1562,8 +1572,7 @@ async def stream_events(
     if header and header.isdigit():
         after = max(after, int(header))
 
-    async with SessionLocal() as session:
-        await _incident_or_404(session, principal, incident_id)
+    await _incident_or_404(session, principal, incident_id)
 
     async def generate():
         last = after
