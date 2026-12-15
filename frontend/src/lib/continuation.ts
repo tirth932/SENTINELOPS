@@ -16,6 +16,13 @@ export function continuationDelay(status: number, retryAfterSeconds: number | nu
   return now;
 }
 
+export function continuationRetryMs(status: number, retryAfterSeconds: number | null): number | null {
+  if (status === 409 || status === 0 || status >= 500) {
+    return Math.max(0, continuationDelay(status, retryAfterSeconds, 0));
+  }
+  return null;
+}
+
 export function shouldContinue(needsContinuation: boolean, gate: ContinuationGate, now: number): boolean {
   return needsContinuation && !gate.inflight && now >= gate.waitUntil;
 }

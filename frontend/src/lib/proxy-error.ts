@@ -6,7 +6,13 @@ export function canAutomaticallyRetry(method: string, status: number): boolean {
   return status === 0 || status === 503;
 }
 
-export function unavailableProxyResponse(): {
+export function proxyFailureCategory(error: unknown): "timeout" | "network" {
+  const name = error instanceof Error ? error.name : "";
+  if (name === "TimeoutError" || name === "AbortError") return "timeout";
+  return "network";
+}
+
+export function unavailableProxyResponse(category: "timeout" | "network" | "startup" = "startup"): {
   status: 503;
   retryAfter: string;
   body: { error: { code: string; message: string } };
@@ -17,7 +23,12 @@ export function unavailableProxyResponse(): {
     body: {
       error: {
         code: "api_unavailable",
-        message: "The API did not respond. It may be starting. Try again shortly.",
+        message:
+          category === "timeout"
+            ? "The API did not respond in time. It may be busy or starting. Try again shortly."
+            : category === "network"
+              ? "The API could not be reached. Try again shortly."
+              : "The API did not respond. It may be starting. Try again shortly.",
       },
     },
   };

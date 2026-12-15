@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { continuationDelay, createContinuationGate, shouldContinue } from "./continuation";
+import { continuationDelay, continuationRetryMs, createContinuationGate, shouldContinue } from "./continuation";
 
 describe("continuation gate", () => {
   it("posts only when work is eligible and no request is in flight", () => {
@@ -25,5 +25,12 @@ describe("continuation gate", () => {
     gate.waitUntil = continuationDelay(422, null, 1_000);
     expect(shouldContinue(true, gate, 1_000)).toBe(false);
     expect(shouldContinue(true, gate, 60_000)).toBe(false);
+  });
+
+  it("retries a proxy failure without waiting for another successful read", () => {
+    expect(continuationRetryMs(503, null)).toBe(5_000);
+    expect(continuationRetryMs(0, null)).toBe(5_000);
+    expect(continuationRetryMs(409, 3)).toBe(3_000);
+    expect(continuationRetryMs(422, null)).toBeNull();
   });
 });

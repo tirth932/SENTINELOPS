@@ -214,3 +214,73 @@ def test_pooler_engine_disables_the_asyncpg_statement_cache(monkeypatch):
     assert captured["kwargs"]["connect_args"] == {"statement_cache_size": 0}
     assert captured["kwargs"]["pool_size"] == 1
     assert captured["kwargs"]["max_overflow"] == 0
+
+
+@pytest.mark.asyncio
+async def test_production_startup_skips_recovery_without_a_queue(monkeypatch):
+    from app.main import app
+
+    called: list[object] = []
+
+    async def recover(pool=None):
+        called.append(pool)
+
+    class Down:
+        async def ping(self):
+            raise ConnectionError("down")
+
+        async def aclose(self):
+            return None
+
+    monkeypatch.setattr("app.services.runs.recover_stuck_runs", recover)
+    monkeypatch.setattr("app.main.get_settings", lambda: _production())
+    import redis.asyncio as redis
+
+    monkeypatch.setattr(redis, "from_url", lambda *_args, **_kwargs: Down())
+
+    async with app.router.lifespan_context(app):
+        assert app.state.arq is None
+        assert app.state.redis is None
+    assert called == []
+
+
+@pytest.mark.asyncio
+async def test_startup_recovers_when_the_queue_is_available(monkeypatch):
+    from app.main import app
+
+    seen: list[object] = []
+    queue = SimpleNamespace(aclose_calls=0)
+
+    async def aclose():
+        queue.aclose_calls += 1
+
+    queue.aclose = aclose
+
+    async def recover(pool=None):
+        seen.append(pool)
+
+    class Up:
+        async def ping(self):
+            return True
+
+        async def aclose(self):
+            return None
+
+    monkeypatch.setattr("app.services.runs.recover_stuck_runs", recover)
+    monkeypatch.setattr("app.services.runs.close_checkpointer", recover)
+    monkeypatch.setattr("app.main.get_settings", lambda: _production())
+    import redis.asyncio as redis
+
+    monkeypatch.setattr(redis, "from_url", lambda *_args, **_kwargs: Up())
+
+    async def create_pool(*_args, **_kwargs):
+        return queue
+
+    import arq
+
+    monkeypatch.setattr(arq, "create_pool", create_pool)
+
+    async with app.router.lifespan_context(app):
+        assert app.state.arq is queue
+    assert seen[0] is queue
+    assert queue.aclose_calls == 1

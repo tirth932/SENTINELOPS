@@ -28,7 +28,7 @@ from app.config import get_settings
 from app.errors import AppError, ConflictError, NotFoundError, RateLimitError, UnavailableError
 from app.evaluation.execute import run_scenario, score
 from app.evaluation.expectations import EXPECTATIONS
-from app.logging import request_id_var
+from app.logging import log, request_id_var
 from app.metrics import render
 from app.models import (
     AgentRun,
@@ -175,18 +175,26 @@ def _job_id(name: str, args: tuple[object, ...]) -> str | None:
 
 
 async def _enqueue(request: Request, name: str, *args: object) -> None:
+    job_id = _job_id(name, args)
     pool = getattr(request.app.state, "arq", None)
     if pool is None:
+        log.warning("enqueue_unavailable", error_category="redis", job=name, job_id=job_id or "")
         raise UnavailableError("The job queue is unavailable.")
     request_id = request_id_var.get()
     traceparent = current_traceparent()
-    job_id = _job_id(name, args)
     try:
         if job_id is None:
             job = await pool.enqueue_job(name, *args, request_id, traceparent)
         else:
             job = await pool.enqueue_job(name, *args, request_id, traceparent, _job_id=job_id)
     except Exception as exc:  # noqa: BLE001
+        log.warning(
+            "enqueue_failed",
+            error_category="redis",
+            error_type=exc.__class__.__name__,
+            job=name,
+            job_id=job_id or "",
+        )
         raise UnavailableError("Could not enqueue the job.") from exc
     # A stable attachment id already in Redis is the job that will extract the file.
     # A new investigation id returning None was not accepted, so the caller must not leave it queued.
@@ -1238,31 +1246,38 @@ async def continue_incident(
     attachments = list(
         (await session.scalars(select(Attachment).where(Attachment.incident_id == incident.id))).all()
     )
-    if not needs_continuation(run, events, approval, attachments, datetime.now(UTC)):
+    now = datetime.now(UTC)
+    eligible = needs_continuation(run, events, approval, attachments, now)
+    run_id = str(run.id) if run is not None else None
+    run_status = run.status if run is not None else None
+    waiting_id = None
+    if run is None or run_status not in {"queued", "running", "awaiting_input", "awaiting_approval"}:
+        waiting = next(
+            (
+                row
+                for row in attachments
+                if row.status == "uploaded"
+                or (row.status == "processing" and (row.lease_until is None or row.lease_until < now))
+            ),
+            None,
+        )
+        waiting_id = str(waiting.id) if waiting is not None else None
+    # The request session is read-only. Roll it back before the graph or extract
+    # so this connection returns to the one-connection production pool.
+    await session.rollback()
+    if not eligible:
         return {"status": "idle"}
-    if run is not None and run.status in {"queued", "running", "awaiting_input", "awaiting_approval"}:
-        result = await execute_claimed_run(str(run.id), redis=None, close_saver=close_checkpointer)
+    if run_id is not None and run_status in {"queued", "running", "awaiting_input", "awaiting_approval"}:
+        result = await execute_claimed_run(run_id, redis=None, close_saver=close_checkpointer)
         if result == "contended":
             raise ConflictError("The run lock is busy. Retry shortly.", retry_after=3)
-        return {"status": result, "kind": "run", "run_id": str(run.id)}
-    waiting = next(
-        (
-            row
-            for row in attachments
-            if row.status == "uploaded"
-            or (
-                row.status == "processing"
-                and (row.lease_until is None or row.lease_until < datetime.now(UTC))
-            )
-        ),
-        None,
-    )
-    if waiting is None:
+        return {"status": result, "kind": "run", "run_id": run_id}
+    if waiting_id is None:
         return {"status": "idle"}
-    result = await execute_claimed_attachment(str(waiting.id), redis=None)
+    result = await execute_claimed_attachment(waiting_id, redis=None)
     if result == "contended":
         raise ConflictError("The attachment lock is busy. Retry shortly.", retry_after=3)
-    return {"status": result, "kind": "attachment", "attachment_id": str(waiting.id)}
+    return {"status": result, "kind": "attachment", "attachment_id": waiting_id}
 
 
 class QuestionIn(BaseModel):

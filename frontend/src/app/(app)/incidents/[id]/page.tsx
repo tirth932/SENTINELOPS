@@ -10,7 +10,7 @@ import { InvestigationFlow } from "@/components/app/investigation-flow";
 import { Term } from "@/components/term";
 import { Badge, Button, Card, EmptyState, ErrorState, Label, Modal, Skeleton, StatusPill, TabContent, TabList, TabRoot, TabTrigger, TextArea } from "@/components/ui";
 import { ApiError, api, uploadAttachment } from "@/lib/api";
-import { continuationDelay, createContinuationGate, shouldContinue } from "@/lib/continuation";
+import { continuationDelay, continuationRetryMs, createContinuationGate, shouldContinue } from "@/lib/continuation";
 import { publishAlerts, readSeen, rememberSeen } from "@/lib/alerts";
 import { causeCopy, explainFinding, humanize, lookupEvent, lookupStatus, lookupTool, relativeTime, riskLabel, tabIntros, tidyRecord } from "@/lib/copy";
 import { alertsForEvents, deriveFlowState } from "@/lib/copy/flow";
@@ -38,6 +38,7 @@ export default function IncidentPage() {
   const [stream, setStream] = useState<"connecting" | "live" | "reconnecting" | "paused" | "finished">("connecting");
   const primed = useRef(false);
   const continuation = useRef(createContinuationGate());
+  const [continuationAttempt, setContinuationAttempt] = useState(0);
   const [keepFollowUp, setKeepFollowUp] = useState(false);
   const query = useQuery({
     queryKey: ["incident", params.id],
@@ -60,6 +61,7 @@ export default function IncidentPage() {
     }
     continuation.current.inflight = true;
     let cancelled = false;
+    const retryTimer = { id: undefined as ReturnType<typeof setTimeout> | undefined };
     void api(`/incidents/${params.id}/continuation`, { method: "POST" })
       .then(() => {
         if (!cancelled) void query.refetch();
@@ -68,7 +70,12 @@ export default function IncidentPage() {
         const status = error instanceof ApiError ? error.status : 0;
         const retryAfter = error instanceof ApiError ? error.retryAfter : null;
         continuation.current.waitUntil = continuationDelay(status, retryAfter, Date.now());
-        if (!(error instanceof ApiError) || (status !== 409 && status !== 0 && status < 500)) {
+        const retryMs = continuationRetryMs(status, retryAfter);
+        if (retryMs !== null) {
+          retryTimer.id = setTimeout(() => {
+            if (!cancelled) setContinuationAttempt((attempt) => attempt + 1);
+          }, retryMs);
+        } else {
           toast.error(error instanceof Error ? error.message : "The investigation could not continue.");
         }
       })
@@ -77,8 +84,9 @@ export default function IncidentPage() {
       });
     return () => {
       cancelled = true;
+      if (retryTimer.id !== undefined) clearTimeout(retryTimer.id);
     };
-  }, [params.id, query.data, query]);
+  }, [params.id, query.data, query, continuationAttempt]);
 
   useEffect(() => {
     if (!params.id) return;
@@ -95,9 +103,13 @@ export default function IncidentPage() {
   }, [params.id, client]);
 
   const investigate = useMutation({
-    mutationFn: () => api(`/incidents/${params.id}/investigations`, { method: "POST" }),
-    onSuccess: () => {
-      toast.success("Investigation queued");
+    mutationFn: () => api<{ continuation?: boolean }>(`/incidents/${params.id}/investigations`, { method: "POST" }),
+    onSuccess: (body) => {
+      toast.success(
+        body.continuation
+          ? "No job worker is connected. This page will run the investigation."
+          : "Investigation queued",
+      );
       void query.refetch();
     },
     onError: (error: Error) => toast.error(waitMessage(error)),

@@ -85,13 +85,18 @@ async def lifespan(app: FastAPI):
         log.warning("redis_unavailable", error_category="redis", error_type=exc.__class__.__name__)
         if app.state.redis is None and client is not None:
             await client.aclose()
-    try:
-        from app.services.runs import close_checkpointer, recover_stuck_runs
+    if app.state.arq is None:
+        # Opening the checkpointer here wakes Neon before the first request is served.
+        # With no queue, recovery cannot execute a queued run; continuation does that.
+        log.warning("queue_unavailable", error_category="redis", reason="continuation")
+    else:
+        try:
+            from app.services.runs import close_checkpointer, recover_stuck_runs
 
-        await recover_stuck_runs(app.state.arq)
-        await close_checkpointer()
-    except Exception as exc:  # noqa: BLE001 — a recovery failure must not stop the API
-        log.warning("recovery_failed", error_category="worker", error_type=exc.__class__.__name__)
+            await recover_stuck_runs(app.state.arq)
+            await close_checkpointer()
+        except Exception as exc:  # noqa: BLE001 — a recovery failure must not stop the API
+            log.warning("recovery_failed", error_category="worker", error_type=exc.__class__.__name__)
     if settings.seed_demo and settings.app_env != "production":
         from app.seed import seed
 
