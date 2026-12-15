@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { followUpThread, reportReply } from "./follow-up";
+import { followUpThread, groupExchanges, reportReply } from "./follow-up";
 
 describe("followUpThread", () => {
   it("is empty when nothing has been said", () => {
@@ -63,6 +63,20 @@ describe("followUpThread", () => {
       {},
     );
     expect(thread[1]?.note || thread[0].note).toContain("the SQL statement");
+  });
+
+  it("groups a question with the reply that follows it", () => {
+    const thread = followUpThread(
+      [
+        { seq: 4, kind: "question", payload: { text: "Can this happen again?" }, created_at: "2026-11-26T10:06:00Z" },
+        { seq: 5, kind: "answer", payload: { text: "The report does not say." }, created_at: "2026-11-26T10:06:02Z" },
+      ],
+      {},
+    );
+    const groups = groupExchanges(thread);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].you?.text).toBe("Can this happen again?");
+    expect(groups[0].agent?.text).toBe("The report does not say.");
   });
 
   it("ignores a follow-up event that has no question", () => {

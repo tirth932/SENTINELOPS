@@ -17,11 +17,11 @@ const buttonStyles = cva(
     variants: {
       variant: {
         primary:
-          "bg-[linear-gradient(135deg,var(--btn-from),var(--btn-to))] text-white shadow-[0_10px_30px_var(--glow),inset_0_1px_0_var(--highlight)] hover:brightness-110",
+          "bg-[linear-gradient(135deg,var(--btn-from),var(--btn-to))] text-white! shadow-[0_10px_30px_var(--glow),inset_0_1px_0_var(--highlight)] hover:brightness-110",
         quiet:
           "border border-border bg-card/75 text-text shadow-[inset_0_1px_0_var(--highlight)] backdrop-blur hover:bg-elevated",
         ghost: "text-muted hover:bg-elevated hover:text-text",
-        danger: "bg-critical text-white hover:brightness-110",
+        danger: "bg-critical text-white! hover:brightness-110",
       },
       size: {
         md: "h-10",
@@ -139,13 +139,15 @@ export function EmptyState({
   title,
   body,
   action,
+  className,
 }: {
   title: string;
   body?: string;
   action?: React.ReactNode;
+  className?: string;
 }) {
   return (
-    <Card className="px-6 py-10 text-center">
+    <Card className={cn("px-6 py-10 text-center", className)}>
       <div className="mx-auto mb-4 grid h-12 w-12 place-items-center rounded-2xl border border-border bg-elevated text-accent" aria-hidden>
         <span className="font-mono text-xs">SO</span>
       </div>

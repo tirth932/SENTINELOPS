@@ -122,7 +122,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const me = useQuery({
     queryKey: ["me"],
     queryFn: () => api<{ user: User }>("/auth/me"),
-    retry: false,
+  });
+  const profile = useQuery({
+    queryKey: ["settings"],
+    queryFn: () => api<{ user: User }>("/settings"),
+    enabled: me.isFetched && !me.data?.user,
   });
   const desk = useQuery({
     queryKey: ["dashboard"],
@@ -169,7 +173,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   }
 
   const crumb = pathname.startsWith("/incidents/") ? "Incident" : crumbs[pathname] ?? "Console";
-  const user = me.data?.user;
+  const user = me.data?.user ?? profile.data?.user;
   const openCount = desk.data?.counts.open ?? 0;
   const approvalCount = desk.data?.counts.pending_approvals ?? 0;
   const incidentQuery = query.trim();

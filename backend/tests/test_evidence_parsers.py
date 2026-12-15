@@ -88,6 +88,51 @@ def test_jaeger_span_duration():
     assert "duration_ms=2500" in parsed["events"][0]["content"]
 
 
+def test_log_text_is_not_html_encoded_or_decoded():
+    plain = b"query_id=query-1001 duration_ms=4200 statement=SELECT * FROM orders WHERE id=$1\n"
+    parsed = parse_file("db.log", plain)
+    stored = parsed["events"][0]["content"]
+    assert stored == "query_id=query-1001 duration_ms=4200 statement=SELECT * FROM orders WHERE id=$1"
+    assert "&#x" not in stored
+    encoded = b"query_id=query-1002 duration_ms=3800 statement=SELECT&#x20;&#x46;ROM orders WHERE id=$1\n"
+    parsed = parse_file("db.log", encoded)
+    stored = parsed["events"][0]["content"]
+    assert "SELECT&#x20;&#x46;ROM orders" in stored
+    assert "SELECT FROM" not in stored
+    fragments, _injection = extract("db.log", encoded)
+    assert any("SELECT&#x20;&#x46;ROM orders" in item["content"] for item in fragments)
+    assert all("SELECT FROM" not in item["content"] for item in fragments)
+
+
+def test_docx_xml_keeps_literal_entity_text_and_decodes_real_references():
+    literal = io.BytesIO()
+    with zipfile.ZipFile(literal, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body><w:p><w:r><w:t>SELECT&amp;#x20;&amp;#x46;ROM</w:t></w:r></w:p></w:body>
+            </w:document>
+            """,
+        )
+    parsed = parse_file("notes.docx", literal.getvalue())
+    assert "SELECT&#x20;&#x46;ROM" in parsed["parent_content"]
+    assert "SELECT FROM" not in parsed["parent_content"]
+    referenced = io.BytesIO()
+    with zipfile.ZipFile(referenced, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            """<?xml version="1.0" encoding="UTF-8"?>
+            <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+              <w:body><w:p><w:r><w:t>SELECT&#x20;A</w:t></w:r></w:p></w:body>
+            </w:document>
+            """,
+        )
+    parsed = parse_file("notes.docx", referenced.getvalue())
+    assert "SELECT A" in parsed["parent_content"]
+    assert "&#x20;" not in parsed["parent_content"]
+
+
 def test_docx_text_is_extracted():
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:

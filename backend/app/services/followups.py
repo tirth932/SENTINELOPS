@@ -206,24 +206,252 @@ def _intent(question: str) -> str | None:
         return "upload_delta"
     if re.search(r"propagation|failure chain|what caused what", asked):
         return "chain"
-    if re.search(r"diagnostic|how would you tell|separate the|most useful", asked):
-        return "diagnostic"
     if re.search(r"database (evidence|was healthy|set aside)|ignore the database|without the database", asked):
         return "without_db"
-    if re.search(
-        r"exact sql|sql statement|query duration|execution duration|"
-        r"which (?:database )?index|what index|index name|index should i|"
-        r"explain analyze|explain plan|blocking (?:transaction|session|pid)|database span",
+    explicit_hypothesis = re.search(
+        r"next hypothesis|strongest alternative|hypothesis test|test the hypothesis|test this hypothesis",
         asked,
-    ):
+    )
+    if _artifact_question(asked) and not explicit_hypothesis:
         return "artifact_request"
+    if re.search(r"how would you tell|separate the|most useful diagnostic", asked):
+        return "diagnostic"
     return None
+
+
+def _artifact_question(asked: str) -> bool:
+    return bool(
+        re.search(
+            r"exact sql|sql statement|\bsql\b|query duration|execution duration|\bdurations?\b|"
+            r"which (?:database )?index|what index|index name|index should i|"
+            r"explain analyze|explain plan|blocking (?:transaction|session|pid)|database span|"
+            r"\bquery[_ -]?id\b|pool exhaustion|connection pool|pool usage|pool timeout|checkout duration",
+            asked,
+            re.I,
+        )
+    )
+
+
+_QUERY_ID = re.compile(r"\bquery[_-]?id\s*[:=]\s*([A-Za-z0-9_-]+)", re.I)
+_STATEMENT = re.compile(
+    r"(?:db\.statement|(?:query|statement))\s*[:=]\s*((?:select|insert|update|delete|with)\b[\s\S]*?)"
+    r"(?=\s+(?:duration_ms|query_id|trace_id|span_id|request_id)\s*[:=]|$)",
+    re.I,
+)
+_ENCODED_SQL = re.compile(r"&#x?[0-9a-f]+;|&(?:amp|lt|gt|quot|nbsp);", re.I)
+_POOL_USED = re.compile(r"(?:pool_used|checked_out|connections_in_use)\s*[:=]\s*(\d+)", re.I)
+_POOL_MAX = re.compile(r"(?:pool_max|pool_size)\s*[:=]\s*(\d+)", re.I)
+_POOL_OF = re.compile(r"\b(\d+)\s+of\s+(\d+)\s+connections\b", re.I)
+_CHECKOUT_MS = re.compile(
+    r"checkout_duration_ms\s*[:=]\s*(\d+)|checkout duration\s*[:=]?\s*(\d+)\s*ms",
+    re.I,
+)
+_DURATION_ABSENT = re.compile(
+    r"no statement duration|duration was not measured|was not measured|not measured|"
+    r"does not contain the execution duration|no measured execution duration",
+    re.I,
+)
+
+
+def _source_rows(evidence: list[dict]) -> list[dict]:
+    return [
+        item
+        for item in evidence
+        if isinstance(item, dict) and item.get("source_type") not in {"report", "history"} and str(item.get("content") or "").strip()
+    ]
+
+
+_SQL_TAIL = re.compile(r"\b(?:select|insert|update|delete|with)\b[\s\S]{0,500}", re.I)
+
+
+def _stored_statement(text: str) -> str:
+    match = _STATEMENT.search(text)
+    if match:
+        return match.group(1).strip()
+    found = _SQL_TAIL.search(text)
+    return found.group(0).strip() if found else ""
+
+
+def _measured_queries(evidence: list[dict]) -> list[dict]:
+    """Read query id, stored SQL, and duration from each original row. Do not rewrite the SQL."""
+
+    from app.evidence.grounding import execution_duration_ms, has_query_identity, is_measured_query
+
+    found: list[dict] = []
+    for row in _source_rows(evidence):
+        text = str(row.get("content") or "")
+        statement = _stored_statement(text)
+        identity = has_query_identity(text)
+        duration = execution_duration_ms(text) if identity else None
+        query_id = ""
+        query_match = _QUERY_ID.search(text)
+        if query_match:
+            query_id = query_match.group(1)
+        if not statement and duration is None and not query_id:
+            continue
+        if not identity and not query_id:
+            continue
+        found.append(
+            {
+                "query_id": query_id,
+                "sql": statement,
+                "duration_ms": duration,
+                "evidence_id": str(row.get("id") or ""),
+                "verified": bool(is_measured_query(text)),
+                "encoded": bool(statement and _ENCODED_SQL.search(statement)),
+            }
+        )
+    return found
+
+
+def _duration_answer(queries: list[dict]) -> str:
+    lines = ["Exact measured execution durations from stored evidence:"]
+    for item in queries:
+        if item["duration_ms"] is None:
+            continue
+        query_id = item["query_id"] or "not recorded on this row"
+        lines.append(
+            f"Query ID: {query_id}\n"
+            f"Duration: {item['duration_ms']} ms\n"
+            f"Evidence: {item['evidence_id']}\n"
+            f"Verified: {'yes' if item['verified'] else 'no'}"
+        )
+    if len(lines) == 1:
+        return (
+            "Confirmed: the investigation does not contain the execution duration.\n"
+            "Unknown: that value was not measured in the stored rows.\n"
+            "Missing evidence: the execution duration.\n"
+            "Required to verify: a stored row that contains that artifact.\n"
+            "Previous assistant statements were not used as evidence."
+        )
+    lines.append("Previous assistant statements were not used as evidence.")
+    return "\n".join(lines)
+
+
+def _sql_answer(queries: list[dict], rows: list[dict]) -> str:
+    from app.evidence.grounding import is_explain, is_index_metadata
+
+    lines = ["Stored SQL and measured durations:"]
+    for item in queries:
+        query_id = item["query_id"] or "not recorded on this row"
+        duration = f"{item['duration_ms']} ms" if item["duration_ms"] is not None else "not measured on this row"
+        lines.append(
+            f"Query ID: {query_id}\n"
+            f"Duration: {duration}\n"
+            f"Evidence: {item['evidence_id']}\n"
+            f"Verified: {'yes' if item['verified'] else 'no'}\n"
+            f"Stored SQL: {item['sql'] or 'not recorded on this row'}"
+        )
+        if item["encoded"]:
+            lines.append(
+                f"The stored SQL in {item['evidence_id']} contains HTML character references. "
+                "The text above is the stored row. It was not decoded and is not treated as a repaired statement."
+            )
+    texts = [str(row.get("content") or "") for row in rows]
+    missing = []
+    if not any(is_explain(text) for text in texts):
+        missing.append("EXPLAIN or EXPLAIN ANALYZE output")
+        missing.append("an actual execution plan")
+        missing.append("buffer or cache statistics")
+    if not any(is_index_metadata(text) for text in texts):
+        missing.append("index metadata")
+    if not any(re.search(r"\b(?:row count|n_live_tup|table size|reltuples|pg_class)\b", text, re.I) for text in texts):
+        missing.append("table size or row-count information")
+    lines.append("Observed facts are the query ids, stored statements, durations, and evidence ids above.")
+    if missing:
+        lines.append("The stored evidence does not contain: " + "; ".join(missing) + ".")
+    lines.append("An index is not claimed to be missing.")
+    lines.append(
+        "EXPLAIN (ANALYZE, BUFFERS) on a safe staging or representative environment, plus the relevant index metadata, "
+        "would be needed before recommending a specific index. This investigation does not execute SQL."
+    )
+    lines.append("Previous assistant statements were not used as evidence.")
+    return "\n".join(lines)
+
+
+def _pool_answer(rows: list[dict]) -> str:
+    from app.evidence.engine import analyze_evidence
+    from app.evidence.grounding import is_direct_pool
+
+    used = limit = checkout = None
+    cited: list[str] = []
+    for row in rows:
+        text = str(row.get("content") or "")
+        evidence_id = str(row.get("id") or "")
+        used_match = _POOL_USED.search(text)
+        limit_match = _POOL_MAX.search(text)
+        pair_match = _POOL_OF.search(text)
+        checkout_match = _CHECKOUT_MS.search(text)
+        if used_match or limit_match or pair_match or checkout_match or is_direct_pool(text):
+            if evidence_id:
+                cited.append(evidence_id)
+        if used_match:
+            used = int(used_match.group(1))
+        elif pair_match and used is None:
+            used = int(pair_match.group(1))
+        if limit_match:
+            limit = int(limit_match.group(1))
+        elif pair_match and limit is None:
+            limit = int(pair_match.group(2))
+        if checkout_match:
+            checkout = int(next(group for group in checkout_match.groups() if group))
+    analysis = analyze_evidence(rows, title="", description="")
+    verified = False
+    if analysis:
+        verified = any(
+            item.get("category") == "connection_pool_exhaustion"
+            and (item.get("details") or {}).get("verification_status") == "verified"
+            for item in analysis.get("hypotheses") or []
+        )
+    if verified:
+        return (
+            "Connection pool exhaustion is verified from the stored rows.\n"
+            f"Cited evidence: {', '.join(cited) or 'none'}.\n"
+            "Previous assistant statements were not used as evidence."
+        )
+    lines = ["Connection pool exhaustion is not verified."]
+    if used is not None and limit is not None:
+        lines.append(f"The available pool snapshot shows {used} of {limit} connections in use.")
+    if checkout is not None:
+        lines.append(f"Checkout duration was {checkout} ms.")
+    if not any(is_direct_pool(str(row.get("content") or "")) for row in rows):
+        lines.append("No pool timeout or capacity exhaustion is present in the supplied evidence.")
+    lines.append("The evidence cannot prove that pool exhaustion never occurred outside the sampled period.")
+    if cited:
+        lines.append(f"Cited evidence: {', '.join(cited)}.")
+    lines.append("Previous assistant statements were not used as evidence.")
+    return "\n".join(lines)
+
+
+def _contradicts_measured(text: str, queries: list[dict]) -> bool:
+    if not any(item.get("duration_ms") for item in queries):
+        return False
+    return _DURATION_ABSENT.search(text or "") is not None
+
+
+def _coherent(evidence: list[dict], text: str) -> str:
+    queries = _measured_queries(evidence)
+    if _contradicts_measured(text, queries):
+        return _duration_answer(queries)
+    return text
 
 
 def _artifact_answer(question: str, evidence: list[dict]) -> str:
     from app.evidence.grounding import find_artifacts
 
     asked = question.lower()
+    rows = _source_rows(evidence)
+    queries = _measured_queries(rows)
+    if re.search(r"pool exhaustion|connection pool|pool usage|pool timeout", asked):
+        return _pool_answer(rows)
+    wants_sql = re.search(r"\bsql\b|statement", asked) is not None
+    wants_duration = re.search(r"duration|how long", asked) is not None
+    wants_diagnostics = re.search(r"diagnostic|explain|plan", asked) is not None
+    if wants_sql or wants_diagnostics:
+        if queries:
+            return _sql_answer(queries, rows)
+    elif wants_duration:
+        return _duration_answer(queries)
     kinds: list[str] = []
     if re.search(r"sql", asked):
         kinds.append("sql")
@@ -242,7 +470,7 @@ def _artifact_answer(question: str, evidence: list[dict]) -> str:
     found: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for kind in kinds:
-        for item in find_artifacts(kind, evidence):
+        for item in find_artifacts(kind, rows):
             key = (item["id"], item["kind"])
             if key in seen:
                 continue
@@ -385,9 +613,16 @@ def deterministic_followup(question: str, record: dict | None) -> str | None:
     elif intent == "diagnostic":
         tests = analysis.get("diagnostics") or []
         step = tests[0] if tests else {}
+        required = str(step.get("required_evidence") or "none")
+        if _contradicts_measured(required, _measured_queries(evidence)):
+            required = (
+                "a measurement that would reject the leading hypothesis. "
+                "Measured execution durations are already stored, so duration is not missing"
+            )
         body = (
             f"{step.get('name', 'No diagnostic step')}: {step.get('objective', '')} "
-            f"Required evidence: {step.get('required_evidence', 'none')}. "
+            "This is a hypothesis test, not a finding. "
+            f"Required evidence: {required}. "
             f"Inconclusive when: {step.get('inconclusive', 'the measurement is missing')}. "
             f"executable={step.get('executable', False)}."
         )
@@ -443,12 +678,15 @@ def deterministic_followup(question: str, record: dict | None) -> str | None:
         )
     else:
         body = f"Recomputed leading category is {leading.replace('_', ' ')} ({analysis['decision']})."
-    return (
+    text = (
         f"Previous conclusion (history): {previous or 'none recorded'}.\n"
         f"{body}\n"
         f"Ranking changed: {changed}.\n"
         f"Cited evidence: {cited}."
     )
+    if _contradicts_measured(text, _measured_queries(evidence)):
+        return _duration_answer(_measured_queries(evidence))
+    return text
 
 
 def _verified_categories(evidence: list[dict], context: dict) -> set[str]:
@@ -499,7 +737,7 @@ async def answer_question_full(question: str, record: dict | None) -> dict:
         return {"text": fallback, "usage": empty_usage, "grounding": {"accepted": True, "reasons": [], "missing": []}}
     provider = build_provider(get_settings())
     if provider.name != "groq":
-        return {"text": fallback, "usage": empty_usage, "grounding": {"accepted": True, "reasons": ["model_unconfigured"], "missing": []}}
+        return {"text": _coherent(evidence, fallback), "usage": empty_usage, "grounding": {"accepted": True, "reasons": ["model_unconfigured"], "missing": []}}
     try:
         text, raw_usage = await provider.narrate(
             _SYSTEM,
@@ -507,9 +745,9 @@ async def answer_question_full(question: str, record: dict | None) -> dict:
             max_tokens=4096,
         )
     except Exception:  # noqa: BLE001 — a model failure still leaves the stored record as the reply
-        return {"text": fallback, "usage": empty_usage, "grounding": {"accepted": False, "reasons": ["model_error"], "missing": []}}
+        return {"text": _coherent(evidence, fallback), "usage": empty_usage, "grounding": {"accepted": False, "reasons": ["model_error"], "missing": []}}
     usage = _usage_from(raw_usage if isinstance(raw_usage, dict) else {})
-    cleaned = text.strip()
+    cleaned = _coherent(evidence, text.strip())
     raw_context = record.get("context")
     context = raw_context if isinstance(raw_context, dict) else {}
     verified = _verified_categories(evidence, context)
@@ -517,7 +755,7 @@ async def answer_question_full(question: str, record: dict | None) -> dict:
 
     accepted_guard, reasons = guard_answer(cleaned, evidence, verified)
     if not accepted_guard:
-        replacement = _artifact_answer(question, evidence)
+        replacement = _coherent(evidence, _artifact_answer(question, evidence))
         return {
             "text": replacement,
             "usage": usage,
@@ -529,12 +767,12 @@ async def answer_question_full(question: str, record: dict | None) -> dict:
     accepted = accept_narrative(cleaned, evidence_ids, False)
     if not accepted:
         return {
-            "text": fallback,
+            "text": _coherent(evidence, fallback),
             "usage": usage,
             "grounding": {"accepted": False, "reasons": ["narrative_rejected"], "missing": [], "verified_categories": sorted(verified)},
         }
     return {
-        "text": accepted,
+        "text": _coherent(evidence, accepted),
         "usage": usage,
         "grounding": {"accepted": True, "reasons": [], "missing": [], "verified_categories": sorted(verified)},
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachmentStatusLabel, chainLabel, evidenceDeltaText, fileCountText, findingStatusLabel, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "./investigation";
+import { attachmentStatusLabel, chainLabel, evidenceDeltaText, fileCountText, findingStatusLabel, fingerprintText, hideBusyRefreshError, processingText, runOutcomeLabel, selectionText, statusTextRepeatsPill, supportLabel } from "./investigation";
 
 describe("runOutcomeLabel", () => {
   it("distinguishes a run that has not finished from a historical report", () => {
@@ -11,6 +11,16 @@ describe("runOutcomeLabel", () => {
     expect(runOutcomeLabel("cancelled")).toBe("Cancelled");
     expect(runOutcomeLabel("completed")).toBe("Completed");
     expect(runOutcomeLabel("failed", "historical")).toBe("Historical report. The latest run did not replace it.");
+  });
+
+  it("does not repeat the status pill and hides a busy refresh timeout", () => {
+    expect(statusTextRepeatsPill("Running", "Running")).toBe(true);
+    expect(statusTextRepeatsPill("Failed", "Historical report. The latest run did not replace it.")).toBe(false);
+    expect(hideBusyRefreshError(true, 503, "running")).toBe(true);
+    expect(hideBusyRefreshError(true, 0, "queued")).toBe(true);
+    expect(hideBusyRefreshError(true, 503, "completed")).toBe(false);
+    expect(hideBusyRefreshError(true, 500, "running")).toBe(false);
+    expect(hideBusyRefreshError(false, 503, "running")).toBe(false);
   });
 });
 

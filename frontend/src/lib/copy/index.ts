@@ -439,6 +439,8 @@ export function riskLabel(risk: string | undefined): { label: string; tone: Tone
   return { label: risk ? humanize(risk) : "Risk not stated", tone: "neutral", help: "Read the impact and the rollback before you decide." };
 }
 
+export { followUpCopy, suggestedQuestions } from "./follow-up";
+
 export function relativeTime(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return "";
   const then = new Date(iso).getTime();

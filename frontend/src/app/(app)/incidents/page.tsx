@@ -96,7 +96,6 @@ function IncidentsBody() {
       </div>
       {query.isLoading ? <div role="status" aria-label="Loading investigations"><Skeleton className="h-40" /></div> : null}
       {query.isError ? <ErrorState message="Could not load incidents" onRetry={() => void query.refetch()} /> : null}
-      {query.data && query.data.items.length === 0 ? <EmptyState title="No incidents match" body="No incidents match these filters." /> : null}
       <div className="overflow-x-auto rounded-2xl border border-border bg-card/70">
         <table aria-label="Investigation list" className="w-full min-w-[640px] text-left text-sm">
           <thead className="text-xs uppercase tracking-wide text-muted">
@@ -109,6 +108,17 @@ function IncidentsBody() {
             </tr>
           </thead>
           <tbody>
+            {query.data && items.length === 0 ? (
+              <tr>
+                <td colSpan={5} className="border-t border-border p-0">
+                  <EmptyState
+                    className="rounded-none border-0 bg-transparent shadow-none"
+                    title="No incidents match"
+                    body="No incidents match these filters."
+                  />
+                </td>
+              </tr>
+            ) : null}
             {items.map((item) => (
               <tr key={item.id} className="border-t border-border">
                 <td className="px-3 py-3 font-mono text-xs">{item.public_id}</td>

@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion } from "framer-motion";
+import { ArrowRight, CircleAlert, Clock, FileText, Files, LayoutDashboard, MessageSquare, ScanSearch, Search, Siren, Wrench } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -12,10 +13,10 @@ import { Badge, Button, Card, EmptyState, ErrorState, Label, Modal, Skeleton, St
 import { ApiError, api, uploadAttachment } from "@/lib/api";
 import { continuationDelay, continuationRetryMs, createContinuationGate, shouldContinue } from "@/lib/continuation";
 import { publishAlerts, readSeen, rememberSeen } from "@/lib/alerts";
-import { causeCopy, explainFinding, humanize, lookupEvent, lookupStatus, lookupTool, relativeTime, riskLabel, tabIntros, tidyRecord } from "@/lib/copy";
+import { causeCopy, explainFinding, humanize, insufficientSentence, lookupEvent, lookupStatus, lookupTool, relativeTime, riskLabel, tabIntros, tidyRecord } from "@/lib/copy";
 import { alertsForEvents, deriveFlowState } from "@/lib/copy/flow";
 import type { IncidentDetail, Recommendation } from "@/lib/types";
-import { attachmentStatusLabel, chainLabel, evidenceDeltaText, fileCountText, findingStatusLabel, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "@/lib/investigation";
+import { attachmentStatusLabel, chainLabel, evidenceDeltaText, fileCountText, findingStatusLabel, fingerprintText, hideBusyRefreshError, processingText, runOutcomeLabel, selectionText, statusTextRepeatsPill, supportLabel } from "@/lib/investigation";
 import { severityClass } from "@/lib/utils";
 
 function waitMessage(error: Error): string {
@@ -93,15 +94,27 @@ export default function IncidentPage() {
   useEffect(() => {
     if (!params.id) return;
     const source = new EventSource(`/api/v1/incidents/${params.id}/events`, { withCredentials: true });
-    source.onopen = () => setStream("live");
-    source.onerror = () => setStream("reconnecting");
+    let dropTimer: ReturnType<typeof setTimeout> | undefined;
+    source.onopen = () => {
+      if (dropTimer) clearTimeout(dropTimer);
+      setStream("live");
+    };
+    source.onerror = () => {
+      if (dropTimer) clearTimeout(dropTimer);
+      dropTimer = setTimeout(() => {
+        if (source.readyState !== EventSource.OPEN) setStream("reconnecting");
+      }, 2000);
+    };
     source.onmessage = (event) => {
       const parsed = JSON.parse(event.data) as { message?: string; kind?: string };
       const copy = lookupEvent(parsed.kind);
       setLive((items) => [`${copy.title}. ${copy.sentence}`, ...items].slice(0, 40));
       void client.invalidateQueries({ queryKey: ["incident", params.id] });
     };
-    return () => source.close();
+    return () => {
+      if (dropTimer) clearTimeout(dropTimer);
+      source.close();
+    };
   }, [params.id, client]);
 
   const investigate = useMutation({
@@ -208,10 +221,18 @@ export default function IncidentPage() {
   const flow = deriveFlowState(data.events, data.run?.status ?? null);
   const status = lookupStatus(data.run?.status || data.incident.status);
   const finished = ["completed", "resolved", "failed", "escalated", "partially_completed", "cancelled"].includes(data.run?.status || data.incident.status);
+  const outcome = runOutcomeLabel(data.run?.status ?? data.incident.status, data.report_status);
+  const showOutcome = !statusTextRepeatsPill(status.label, outcome);
+  const showFlow = running || pending || data.run?.status === "queued";
+  const refreshStatus = query.error instanceof ApiError ? query.error.status : undefined;
+  const hideRefreshError = query.isError && hideBusyRefreshError(true, refreshStatus, data.run?.status ?? data.incident.status);
   const historical = data.report_status === "historical";
   const tab = tabChoice ?? (followPending || keepFollowUp || finished ? "follow-up" : "overview");
   const liveMode = !data.run ? "idle" : pending ? "paused" : running ? stream : "finished";
   const cause = data.report.root_cause;
+  const step = nextStep(data);
+  const causeIdentified = Boolean(cause?.statement) && cause?.status !== "insufficient" && cause?.statement !== insufficientSentence && data.report.model_mode !== "unconfigured";
+  const followCount = data.events.filter((item) => item.kind === "question" || item.kind === "answer" || item.kind === "follow_up").length;
   const finding = explainFinding({
     category: cause?.category,
     statement: cause?.statement,
@@ -222,28 +243,30 @@ export default function IncidentPage() {
 
   return (
     <div className="space-y-4">
-      {query.isError ? (
+      {query.isError && !hideRefreshError ? (
         <ErrorState
           message={query.error instanceof Error ? query.error.message : "This incident could not be refreshed."}
           onRetry={() => void query.refetch()}
         />
       ) : null}
+      <TabRoot value={tab} onValueChange={setTab}>
       <div className="z-20 -mx-3 space-y-3 border-b border-border bg-bg/80 px-3 py-3 backdrop-blur-xl md:sticky md:top-14 md:-mx-6 md:px-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <p className="font-mono text-xs text-muted">{data.incident.public_id}</p>
             <h1 className="text-2xl font-semibold tracking-[-0.03em]">{data.incident.title}</h1>
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <Badge className={severityClass(data.incident.severity)}>{data.incident.severity}</Badge>
               <StatusPill tone={status.tone} live={running || pending}>{status.label}</StatusPill>
-              <span className="text-xs text-muted">{runOutcomeLabel(data.run?.status ?? data.incident.status, data.report_status)}</span>
+              {showOutcome ? <Badge>{outcome}</Badge> : null}
+              {causeIdentified ? <Badge>Root cause identified</Badge> : null}
               {historical ? <Badge>Historical report</Badge> : null}
               {simulated ? <Badge>Simulated</Badge> : <Badge>Real evidence</Badge>}
               {pending ? <StatusPill tone="approval" live>Approval needed</StatusPill> : null}
             </div>
           </div>
-          <Button onClick={() => investigate.mutate()} disabled={investigate.isPending || running}>
-            Investigate
+          <Button onClick={() => investigate.mutate()} disabled={investigate.isPending || running} title={running ? "An investigation is already running." : undefined}>
+            {data.run && !running ? "Re-run investigation" : "Investigate"}
           </Button>
         </div>
         {historical ? (
@@ -253,34 +276,39 @@ export default function IncidentPage() {
           </Card>
         ) : null}
         <Card>
-          {hasFinding ? (
-            <div className="space-y-2 text-sm leading-6">
-              <p><span className="text-muted">What happened. </span>{data.incident.title}</p>
-              <p><span className="text-muted">What we found. </span>{finding.headline} {finding.detail}</p>
-              <p><span className="text-muted">What&apos;s next. </span>{outcomeLine(data, flow.next)}</p>
-            </div>
-          ) : (
-            <>
-              <p className="text-sm leading-6">{summaryLine(data, flow.now)}</p>
-              <p className="mt-2 text-sm text-muted">Next: {flow.next}</p>
-            </>
-          )}
-          <p className="mt-2 text-xs text-muted">
+          <div className="space-y-3">
+            <SummaryLine icon={CircleAlert} label="What happened" text={data.incident.title} />
+            <SummaryLine icon={ScanSearch} label="What we found" text={hasFinding ? `${finding.headline} ${finding.detail}`.trim() : summaryLine(data, flow.now)} />
+            <SummaryLine icon={ArrowRight} label="What to do next" text={step.text} />
+          </div>
+          {step.kind === "approve" ? (
+            <Button className="mt-3" onClick={() => setTab("remediation")}>Review and approve the fix</Button>
+          ) : null}
+          <p className="mt-3 text-xs text-muted">
+            <span className="font-mono">{data.incident.public_id}</span>
+            {" · "}
             <span suppressHydrationWarning title={data.incident.detected_at}>{relativeTime(data.incident.detected_at)}</span>
             {data.incident.service ? ` · ${data.incident.service}` : ""}
             {simulated ? " · Simulated telemetry" : ""}
           </p>
         </Card>
-        {(running || pending || data.run?.status === "queued") ? <InvestigationFlow flow={flow} compact live={liveMode} /> : null}
-      </div>
-      <TabRoot value={tab} onValueChange={setTab}>
+        {showFlow ? <InvestigationFlow flow={flow} compact live={liveMode} /> : null}
         <TabList>
-          {["overview", "investigation", "agents", "evidence", "timeline", "remediation", "report", "follow-up"].map((item) => (
-            <TabTrigger key={item} value={item}>
-              {item === "follow-up" ? `Follow-up${data.follow_up?.status === "pending" ? " (1)" : ""}` : item === "remediation" && pending ? "remediation (1)" : item}
-            </TabTrigger>
-          ))}
+          {incidentTabs.map((item) => {
+            const Icon = item.icon;
+            const count = item.id === "evidence" ? data.evidence.length : item.id === "follow-up" ? followCount : item.id === "remediation" && pending ? 1 : 0;
+            return (
+              <TabTrigger key={item.id} value={item.id}>
+                <span className="inline-flex items-center gap-1.5">
+                  <Icon size={14} aria-hidden />
+                  {item.label}
+                  {count > 0 ? <span className="rounded-full bg-elevated px-1.5 text-[10px]">{count}</span> : null}
+                </span>
+              </TabTrigger>
+            );
+          })}
         </TabList>
+      </div>
         <TabContent value="overview" className="space-y-3 pt-4">
           <p className="text-sm text-muted">{tabIntros.overview}</p>
           <Card>
@@ -685,6 +713,11 @@ export default function IncidentPage() {
             pending={answering}
             busy={running}
             waiting={running || awaitingReply}
+            evidence={data.evidence}
+            onOpenEvidence={(id) => {
+              if (id) setHighlight(id);
+              setTab("evidence");
+            }}
             onSend={(text) => (data.follow_up?.status === "pending" ? answer.mutateAsync(text) : ask.mutateAsync(text))}
           />
         </TabContent>
@@ -721,6 +754,51 @@ function notifyApproval(title: string, body: string) {
   } catch {
     /* a blocked notification should not break the page */
   }
+}
+
+const incidentTabs = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "investigation", label: "Investigation", icon: Search },
+  { id: "agents", label: "Agents", icon: Siren },
+  { id: "evidence", label: "Evidence", icon: Files },
+  { id: "timeline", label: "Timeline", icon: Clock },
+  { id: "remediation", label: "Remediation", icon: Wrench },
+  { id: "report", label: "Report", icon: FileText },
+  { id: "follow-up", label: "Follow-up", icon: MessageSquare },
+] as const;
+
+function nextStep(data: IncidentDetail): { text: string; kind: "approve" | "live" | "evidence" | "follow" | "start" } {
+  const status = data.run?.status || data.incident.status;
+  if (data.approval?.status === "pending") return { text: "Review and approve the fix.", kind: "approve" };
+  if (status === "running" || status === "queued") return { text: "Watching live.", kind: "live" };
+  if (data.report.recovery?.recovered === true) return { text: "Recovered. Health was read again after the fix. You can still ask a follow-up.", kind: "follow" };
+  if (data.report.recovery?.recovered === false) return { text: "Not recovered. The action did not fix the problem. You can still ask a follow-up.", kind: "follow" };
+  const cause = data.report.root_cause;
+  if (!data.run) return { text: "Start an investigation.", kind: "start" };
+  if (cause?.status === "insufficient" || cause?.statement === insufficientSentence || data.report.model_mode === "unconfigured") {
+    return { text: "Add evidence or rerun.", kind: "evidence" };
+  }
+  if (cause?.statement || cause?.category) return { text: "Review the fix or ask a follow-up.", kind: "follow" };
+  return { text: "Ask a follow-up or read the report.", kind: "follow" };
+}
+
+function SummaryLine({ icon: Icon, label, text }: { icon: typeof Search; label: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > 140;
+  return (
+    <div className="flex items-start gap-2">
+      <Icon size={16} className="mt-1 shrink-0 text-muted" aria-hidden />
+      <div className="min-w-0">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{label}</p>
+        <p className={open ? "text-sm leading-6" : "line-clamp-2 text-sm leading-6"}>{text}</p>
+        {long ? (
+          <button type="button" className="text-xs text-accent" onClick={() => setOpen((value) => !value)}>
+            {open ? "Show less" : "Read more"}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 function summaryLine(data: IncidentDetail, now: string): string {
