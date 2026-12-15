@@ -18,7 +18,7 @@ describe("runOutcomeLabel", () => {
     expect(statusTextRepeatsPill("Failed", "Historical report. The latest run did not replace it.")).toBe(false);
     expect(hideBusyRefreshError(true, 503, "running")).toBe(true);
     expect(hideBusyRefreshError(true, 0, "queued")).toBe(true);
-    expect(hideBusyRefreshError(true, 503, "completed")).toBe(false);
+    expect(hideBusyRefreshError(true, 503, "completed")).toBe(true);
     expect(hideBusyRefreshError(true, 500, "running")).toBe(false);
     expect(hideBusyRefreshError(false, 503, "running")).toBe(false);
   });

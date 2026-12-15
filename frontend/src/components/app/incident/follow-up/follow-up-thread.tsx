@@ -9,6 +9,7 @@ import { ExchangeGroup } from "@/components/app/incident/follow-up/exchange-grou
 import { WaitingCard } from "@/components/app/incident/follow-up/answer-card";
 import { Button } from "@/components/ui";
 import { followUpCopy } from "@/lib/copy/follow-up";
+import { ApiError } from "@/lib/api";
 import { followUpThread, groupExchanges, type ThreadEvent } from "@/lib/follow-up";
 import type { EvidenceRef } from "@/lib/followup/parse-reply";
 import { parseFollowUpReply } from "@/lib/followup/parse-reply";
@@ -93,6 +94,7 @@ export function FollowUpThread({
     void onSend(trimmed)
       .then(() => setDraft(""))
       .catch((error: unknown) => {
+        if (error instanceof ApiError && (error.status === 0 || error.status === 503)) return;
         const message = error instanceof Error ? error.message : followUpCopy.sendFailed;
         setFailed(message);
         toast.error(followUpCopy.sendFailed, { action: { label: followUpCopy.retry, onClick: () => send(trimmed) } });

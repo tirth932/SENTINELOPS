@@ -102,10 +102,9 @@ export function statusTextRepeatsPill(pill: string, outcome: string): boolean {
   return pill.trim().toLowerCase() === outcome.trim().toLowerCase();
 }
 
-export function hideBusyRefreshError(hasData: boolean, httpStatus: number | undefined, runStatus?: string | null): boolean {
+export function hideBusyRefreshError(hasData: boolean, httpStatus: number | undefined, _runStatus?: string | null): boolean {
   if (!hasData) return false;
-  if (httpStatus !== 503 && httpStatus !== 0) return false;
-  return runStatus === "queued" || runStatus === "running" || runStatus === "investigating" || runStatus === "awaiting_approval" || runStatus === "awaiting_input";
+  return httpStatus === 503 || httpStatus === 0;
 }
 
 export function runOutcomeLabel(status?: string | null, reportStatus?: string | null): string {

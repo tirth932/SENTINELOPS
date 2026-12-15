@@ -57,7 +57,7 @@ export function Composer({
       />
       {disabled ? <p className="text-sm text-muted">{followUpCopy.unavailable}</p> : null}
       <label htmlFor="follow-up" className="sr-only">
-        {pending ? followUpCopy.answerPlaceholder : followUpCopy.placeholder}
+        {pending ? "Your answer" : "Your question"}
       </label>
       <textarea
         id="follow-up"

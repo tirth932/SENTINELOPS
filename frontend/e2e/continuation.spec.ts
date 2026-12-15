@@ -117,7 +117,7 @@ test("continuation finishes the visible investigation and does not start a secon
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "finished" }) });
   });
   await page.goto(`/incidents/${incidentId}`);
-  await expect(page.getByText("Checkout timeout")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Checkout timeout" })).toBeVisible();
   await expect(page.getByText("Queued", { exact: true }).first()).toBeVisible();
   await expect.poll(() => posts).toBe(1);
   await page.waitForTimeout(1_000);
@@ -265,7 +265,7 @@ test("an approval rejection is confirmed and recorded", async ({ page }) => {
   });
   await page.goto(`/incidents/${incidentId}`);
   await dismissTour(page);
-  await openTab(page, /remediation/);
+  await openTab(page, /remediation/i);
   await expect(page.getByText("Approval needed", { exact: true })).toBeVisible();
   await page.getByPlaceholder("Add a note. Required if you request changes or reject.").fill("Do not change production.");
   await page.getByRole("button", { name: "Reject" }).click();

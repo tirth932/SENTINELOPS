@@ -185,7 +185,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     .toUpperCase();
 
   const nav = (
-    <nav className="flex flex-1 flex-col gap-4" aria-label="Primary">
+    <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto" aria-label="Primary">
       <Button asChild className="mb-1">
         <Link href="/investigations/new" onClick={() => setOpen(false)}>
           <Plus size={16} />
@@ -228,7 +228,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen text-text">
       <div className="flex min-h-screen">
-        <aside className={cn("hidden shrink-0 flex-col border-r border-border bg-bg-secondary/80 p-3 backdrop-blur-xl lg:flex", collapsed ? "w-[76px]" : "w-72")}>
+        <aside className={cn("sticky top-0 hidden h-screen shrink-0 flex-col self-start border-r border-border bg-bg-secondary/80 p-3 backdrop-blur-xl lg:flex", collapsed ? "w-[76px]" : "w-72")}>
           <div className="mb-4 flex items-center justify-between px-1">
             <Link href="/dashboard" className="flex items-center gap-2">
               <span className="grid h-8 w-8 place-items-center rounded-lg bg-[linear-gradient(135deg,var(--btn-from),var(--btn-to))] text-[10px] font-bold text-white">SO</span>

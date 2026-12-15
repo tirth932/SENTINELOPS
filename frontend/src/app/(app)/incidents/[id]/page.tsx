@@ -26,6 +26,10 @@ function waitMessage(error: Error): string {
   return error.message;
 }
 
+function transientApiFailure(error: Error): boolean {
+  return error instanceof ApiError && (error.status === 0 || error.status === 503);
+}
+
 export default function IncidentPage() {
   const params = useParams<{ id: string }>();
   const client = useQueryClient();
@@ -117,6 +121,14 @@ export default function IncidentPage() {
     };
   }, [params.id, client]);
 
+  function reportActionError(error: Error) {
+    if (transientApiFailure(error)) {
+      void query.refetch();
+      return;
+    }
+    toast.error(waitMessage(error));
+  }
+
   const investigate = useMutation({
     mutationFn: () => api<{ continuation?: boolean }>(`/incidents/${params.id}/investigations`, { method: "POST" }),
     onSuccess: (body) => {
@@ -127,7 +139,7 @@ export default function IncidentPage() {
       );
       void query.refetch();
     },
-    onError: (error: Error) => toast.error(waitMessage(error)),
+    onError: (error: Error) => reportActionError(error),
   });
   const answer = useMutation({
     mutationFn: (text: string) => api(`/incidents/${params.id}/follow-ups`, { method: "POST", body: JSON.stringify({ answer: text }) }),
@@ -135,7 +147,7 @@ export default function IncidentPage() {
       toast.success("Answer sent");
       void query.refetch();
     },
-    onError: (error: Error) => toast.error(waitMessage(error)),
+    onError: (error: Error) => reportActionError(error),
   });
   const ask = useMutation({
     mutationFn: (text: string) => api<{ answer: string }>(`/incidents/${params.id}/questions`, { method: "POST", body: JSON.stringify({ question: text }) }),
@@ -143,7 +155,7 @@ export default function IncidentPage() {
       toast.success("Reply added");
       void query.refetch();
     },
-    onError: (error: Error) => toast.error(waitMessage(error)),
+    onError: (error: Error) => reportActionError(error),
   });
   const attach = useMutation({
     mutationFn: (file: File) => uploadAttachment(params.id, file),
@@ -151,7 +163,7 @@ export default function IncidentPage() {
       toast.success("File uploaded");
       void query.refetch();
     },
-    onError: (error: Error) => toast.error(waitMessage(error)),
+    onError: (error: Error) => reportActionError(error),
   });
   const decide = useMutation({
     mutationFn: (decision: "approve" | "reject" | "request_changes") =>
@@ -164,7 +176,7 @@ export default function IncidentPage() {
       setConfirm(null);
       void query.refetch();
     },
-    onError: (error: Error) => toast.error(waitMessage(error)),
+    onError: (error: Error) => reportActionError(error),
   });
 
   useEffect(() => {
