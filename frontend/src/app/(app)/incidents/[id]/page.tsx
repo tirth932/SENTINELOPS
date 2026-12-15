@@ -250,7 +250,7 @@ export default function IncidentPage() {
         />
       ) : null}
       <TabRoot value={tab} onValueChange={setTab}>
-      <div className="z-20 -mx-3 space-y-3 border-b border-border bg-bg/80 px-3 py-3 backdrop-blur-xl md:sticky md:top-14 md:-mx-6 md:px-6">
+      <div className="z-20 -mx-3 space-y-3 border-b border-border bg-bg/80 px-3 py-3 backdrop-blur-xl md:-mx-6 md:px-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <p className="font-mono text-xs text-muted">{data.incident.public_id}</p>
@@ -504,7 +504,7 @@ export default function IncidentPage() {
             <h2 className="mb-3 flex items-center gap-2 text-sm font-medium">
               <span className="live-dot h-2 w-2 rounded-full bg-info" /> Live events
             </h2>
-            <ul className="max-h-80 space-y-2 overflow-auto text-sm">
+            <ul className="space-y-2 text-sm">
               {live.length === 0 ? <li className="text-muted">Waiting for execution events.</li> : null}
               {live.map((item, index) => (
                 <motion.li key={`${item}-${index}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>

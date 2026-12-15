@@ -41,7 +41,7 @@ export function Composer({
   const nearLimit = value.length > LIMIT - 400;
   return (
     <form
-      className="sticky bottom-0 z-10 space-y-2 border-t border-border bg-bg/90 py-3 backdrop-blur"
+      className="space-y-2 border-t border-border bg-bg/90 py-3"
       onSubmit={(event) => {
         event.preventDefault();
         if (!disabled && !sending) onSend();

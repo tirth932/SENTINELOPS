@@ -166,7 +166,7 @@ export function FollowUpThread({
             />
           </div>
         </div>
-        <aside className="sticky top-36 hidden max-h-[calc(100vh-10rem)] w-80 shrink-0 overflow-auto rounded-2xl border border-border bg-card/70 p-3 lg:block">
+        <aside className="hidden w-80 shrink-0 self-start rounded-2xl border border-border bg-card/70 p-3 lg:block">
           <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted">{followUpCopy.evidenceTitle}</p>
           {cited.length === 0 ? <p className="mt-2 text-sm text-muted">{followUpCopy.evidenceEmpty}</p> : null}
           <ul className="mt-2 space-y-2">
