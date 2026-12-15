@@ -778,6 +778,7 @@ async def verifier(state: dict, config: dict) -> dict:
         hypotheses = build_hypotheses(evidence)
         result = verify(
             hypotheses,
+            evidence,
             rounds_completed=int((state.get("verification") or {}).get("rounds_completed") or 0),
             max_rounds=state.get("max_rounds", 2),
             errors=list(state.get("errors") or []),
@@ -832,7 +833,7 @@ async def remediation_planner(state: dict, config: dict) -> dict:
             "tasks": [_task("remediation_planner", "completed", summary[:240])],
         }
     category = (state.get("verification") or {}).get("category")
-    spec = remediation_for(category or "", state["service_name"])
+    spec = remediation_for(category or "", state["service_name"], state.get("evidence") or [])
     if spec is None:
         return {
             "remediation_plan": {"executable": False, "summary": "No safe remediation for this decision."},

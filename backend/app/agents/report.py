@@ -18,9 +18,10 @@ def scrub(text: str) -> str:
     return SECRET_RE.sub("[redacted]", text or "")
 
 
-def validate_claims(claims: list[dict], evidence_ids: set[str]) -> list[dict]:
+def validate_claims(claims: list[dict], evidence_ids: set[str], evidence: list[dict] | None = None) -> list[dict]:
     kept = []
     allowed = {"observed", "derived", "inference", "hypothesis", "missing"}
+    rows_by_id = {str(item.get("id")): item for item in evidence or [] if item.get("id")}
     for claim in claims:
         ids = list(claim.get("evidence_ids") or [])
         if not ids or not all(item in evidence_ids for item in ids):
@@ -50,10 +51,23 @@ def validate_claims(claims: list[dict], evidence_ids: set[str]) -> list[dict]:
                 )
         if sources:
             item["sources"] = sources
-        for key in ("claim_id", "claim_type", "support"):
+        for key in (
+            "claim_id",
+            "claim_type",
+            "support",
+            "verification_status",
+            "evidence_type",
+            "causal_relationship",
+            "confidence",
+            "finding_id",
+        ):
             value = claim.get(key)
             if isinstance(value, str) and value.strip():
                 item[key] = value.strip()
+        for key in ("supporting_quotes", "missing_evidence", "recommended_next_steps"):
+            value = claim.get(key)
+            if isinstance(value, list):
+                item[key] = value
         contradicting = [str(value) for value in claim.get("contradicting_ids") or [] if str(value) in evidence_ids]
         if "contradicting_ids" in claim:
             item["contradicting_ids"] = contradicting
@@ -67,6 +81,15 @@ def validate_claims(claims: list[dict], evidence_ids: set[str]) -> list[dict]:
                 anchors.append({"evidence_id": evidence_id, "span": span})
         if anchors:
             item["anchors"] = anchors
+        if rows_by_id:
+            from app.evidence.grounding import verify_claim
+
+            checked = verify_claim(item, rows_by_id)
+            if checked is None:
+                continue
+            for key, value in checked.items():
+                if value not in ("", None, []):
+                    item[key] = value
         kept.append(item)
     return kept
 
@@ -117,7 +140,7 @@ def build_report(state: dict[str, Any]) -> dict[str, Any]:
         }
     prepared = list(verification.get("claims") or [])
     if prepared:
-        claims = validate_claims(prepared, ids)
+        claims = validate_claims(prepared, ids, evidence)
     else:
         claims = []
         if verification.get("decision") in {"supported", "plausible"}:
@@ -125,7 +148,7 @@ def build_report(state: dict[str, Any]) -> dict[str, Any]:
                 match = next((item for item in evidence if item["id"] == evidence_id), None)
                 if match:
                     claims.append({"text": match["content"], "evidence_ids": [evidence_id]})
-        claims = validate_claims(claims, ids)
+        claims = validate_claims(claims, ids, evidence)
     recovery = state.get("recovery") or {}
     approval = state.get("approval") or {}
     plan = state.get("remediation_plan") or {}
@@ -134,8 +157,12 @@ def build_report(state: dict[str, Any]) -> dict[str, Any]:
     service = state.get("service_name") or "the affected service"
     statement = _statement(verification)
     category = str(verification.get("category") or "").replace("_", " ")
-    if verification.get("decision") == "supported" and category:
+    verified_cause = (hypothesis.get("details") or {}).get("verification_status") == "verified"
+    missing = "; ".join(str(item) for item in (hypothesis.get("missing") or [])) or "the cited evidence does not establish it"
+    if verification.get("decision") == "supported" and category and verified_cause:
         summary_parts = [f"{title}. The verified cause on {service} is {category}. {statement}"]
+    elif category:
+        summary_parts = [f"{title}. Leading hypothesis (not verified): {category}. {statement} Missing: {missing}."]
     else:
         summary_parts = [f"{title}. {statement}"]
     if injection:

@@ -330,6 +330,24 @@ def build_worlds() -> dict[str, dict[str, Any]]:
                 "slow query duration_ms=4200 query=SELECT * FROM orders WHERE customer_id=$1",
             )
             for i in range(4)
+        ]
+        + [
+            _log(
+                "slow_query",
+                20,
+                "payment-service",
+                -5,
+                "warning",
+                "EXPLAIN ANALYZE SELECT * FROM orders WHERE customer_id=$1 Seq Scan on orders Filter: (customer_id = $1) Rows Removed by Filter: 100000",
+            ),
+            _log(
+                "slow_query",
+                21,
+                "payment-service",
+                -5,
+                "info",
+                "pg_indexes orders indexdef CREATE INDEX missing ON orders (customer_id)",
+            ),
         ],
         _baseline_metrics("slow_query", "payment-service")
         + [_metric("slow_query", 10, "payment-service", -3, 40, 50, 4300, 0.03, 4, 10)],

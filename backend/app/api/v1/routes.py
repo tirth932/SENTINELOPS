@@ -1295,7 +1295,7 @@ async def ask_question(
     principal: Principal = Depends(require_csrf),
     session: AsyncSession = Depends(get_db),
 ):
-    from app.services.followups import answer_question, report_text
+    from app.services.followups import answer_question_full, report_text
 
     incident = await _incident_or_404(session, principal, incident_id)
     if incident.status == "awaiting_input":
@@ -1331,6 +1331,22 @@ async def ask_question(
         {"status": row.status, "description": row.description, "explanation": row.explanation}
         for row in hypotheses
     ]
+    prior_turns = (
+        await session.scalars(
+            select(IncidentEvent)
+            .where(IncidentEvent.incident_id == incident.id, IncidentEvent.kind.in_(("question", "answer")))
+            .order_by(IncidentEvent.seq.desc())
+            .limit(12)
+        )
+    ).all()
+    conversation = [
+        {
+            "role": "user" if event.kind == "question" else "assistant",
+            "text": str((event.payload or {}).get("text") or ""),
+        }
+        for event in reversed(prior_turns)
+        if str((event.payload or {}).get("text") or "").strip()
+    ]
     org_id = principal.org_id
     incident_id = incident.id
     run_id = run.id
@@ -1349,10 +1365,11 @@ async def ask_question(
         "evidence": evidence_rows,
         "hypotheses": hypothesis_rows,
         "report": report,
+        "conversation": conversation,
     }
     # The reply can call the model. Return this connection before that wait.
     await session.rollback()
-    reply = await answer_question(question, record)
+    reply = await answer_question_full(question, record)
     redis = getattr(request.app.state, "redis", None)
     await append_event(
         session,
@@ -1371,10 +1388,10 @@ async def ask_question(
         run_id=run_id,
         kind="answer",
         message="Follow-up answer.",
-        payload={"text": reply},
+        payload={"text": reply["text"], "usage": reply.get("usage") or {}, "grounding": reply.get("grounding") or {}},
         redis=redis,
     )
-    return {"answer": reply}
+    return {"answer": reply["text"]}
 
 
 def _run_dict(run: AgentRun | None) -> dict | None:

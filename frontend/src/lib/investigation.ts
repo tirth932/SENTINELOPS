@@ -17,6 +17,16 @@ export function supportLabel(value?: string): string {
   return value.replaceAll("_", " ");
 }
 
+export function findingStatusLabel(verification?: string, classification?: string): string {
+  if (verification === "verified") return "Verified";
+  if (verification === "supported_inference") return "Supported inference";
+  if (verification === "hypothesis") return "Hypothesis";
+  if (verification === "insufficient_evidence") return "Insufficient evidence";
+  if (verification === "rejected") return "Rejected";
+  if (!verification && !classification) return "";
+  return "Unverified legacy finding";
+}
+
 export type EvidenceDelta = {
   available?: boolean;
   reason?: string;

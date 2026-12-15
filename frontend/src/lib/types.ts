@@ -161,7 +161,16 @@ export type IncidentDetail = {
     summary?: string;
     report_note?: string;
     root_cause?: { status?: string; category?: string | null; statement?: string };
-    claims?: { text: string; evidence_ids: string[]; classification?: string }[];
+    claims?: {
+      text: string;
+      evidence_ids: string[];
+      classification?: string;
+      support?: string;
+      claim_type?: string;
+      verification_status?: string;
+      supporting_quotes?: string[];
+      missing_evidence?: string[];
+    }[];
     remediation?: {
       tool?: string;
       reason?: string;

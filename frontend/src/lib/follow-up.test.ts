@@ -50,6 +50,21 @@ describe("followUpThread", () => {
     ]);
   });
 
+  it("shows missing evidence on an answer that was not accepted", () => {
+    const thread = followUpThread(
+      [
+        {
+          seq: 5,
+          kind: "answer",
+          payload: { text: "The SQL statement is not in the investigation.", grounding: { accepted: false, missing: ["the SQL statement"] } },
+          created_at: "2026-11-26T10:06:02Z",
+        },
+      ],
+      {},
+    );
+    expect(thread[1]?.note || thread[0].note).toContain("the SQL statement");
+  });
+
   it("ignores a follow-up event that has no question", () => {
     expect(followUpThread([{ seq: 1, kind: "follow_up", payload: { simulated: false }, created_at: "" }], {})).toEqual([]);
   });

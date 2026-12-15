@@ -20,6 +20,17 @@ from app.evidence.calc import (
     session_breakdown,
 )
 from app.evidence.diagnostics import plan_test
+from app.evidence.grounding import (
+    enforce,
+    index_target,
+    is_explain,
+    is_index_metadata,
+    is_lock_blocking,
+    is_lock_wait,
+    is_measured_query,
+    is_sql_filter,
+    is_unidentified_query_duration,
+)
 from app.evidence.parsers import (
     DUPLICATE_CAP,
     MAX_EVENTS,
@@ -37,7 +48,7 @@ _INJECTION = re.compile(
     re.IGNORECASE,
 )
 
-RULES_VERSION = "evidence-7"
+RULES_VERSION = "evidence-8"
 
 SECTION_KEYS = (
     "overview",
@@ -95,6 +106,7 @@ _SPECIFICITY = {
     "packet_loss": 8,
     "cpu_saturation": 7,
     "lock_contention": 7,
+    "missing_index": 8,
     "timestamp_conflict": 6,
     "data_exfiltration": 5,
     "measurement_mismatch": 3,
@@ -102,13 +114,42 @@ _SPECIFICITY = {
 }
 
 _AGENT_KINDS = {
-    "database_analyst": {"pool_config", "too_many_connections", "leak_phrase", "connection_sample", "slow_query", "lock_wait", "db_active", "replica_lag", "pool_timeout"},
+    "database_analyst": {
+        "pool_config",
+        "too_many_connections",
+        "leak_phrase",
+        "connection_sample",
+        "slow_query",
+        "lock_wait",
+        "lock_blocking",
+        "db_active",
+        "replica_lag",
+        "pool_timeout",
+        "queuepool_limit",
+        "checkout",
+        "checkin",
+        "sql_statement",
+        "explain_plan",
+        "index_metadata",
+    },
     "infrastructure_analyst": {"memory_sample", "oom", "crash_loop", "disk_full", "network", "packet_loss", "replicas", "scale_failed", "queue", "cpu"},
     "security_analyst": {"auth_failure", "api_key", "privilege", "new_location_login", "exfil"},
     "deployment_investigator": {"deploy"},
     "trace_analyst": {"slow_span", "upstream_timeout"},
     "metrics_analyst": {"memory_sample", "cpu", "replicas", "traffic", "app_pool", "queue"},
-    "log_analyst": {"error", "too_many_connections", "redis_down", "upstream_timeout", "slow_query", "network", "retry"},
+    "log_analyst": {
+        "error",
+        "too_many_connections",
+        "redis_down",
+        "upstream_timeout",
+        "slow_query",
+        "network",
+        "retry",
+        "queuepool_limit",
+        "pool_timeout",
+        "checkout",
+        "checkin",
+    },
 }
 
 
@@ -202,6 +243,8 @@ _AGENTS = {
     "connection_pool_exhaustion": {"database_analyst", "log_analyst"},
     "connection_leak": {"database_analyst", "log_analyst"},
     "slow_query": {"database_analyst", "log_analyst", "trace_analyst"},
+    "missing_index": {"database_analyst"},
+    "lock_contention": {"database_analyst"},
     "upstream_timeout": {"trace_analyst", "log_analyst"},
     "redis_connection_failure": {"log_analyst", "infrastructure_analyst"},
     "memory_growth": {"infrastructure_analyst", "metrics_analyst"},
@@ -242,6 +285,7 @@ def analyze_evidence(
     hypotheses = _hypotheses(grouped, calculations, conflicts, signals, skew)
     hypotheses = _evaluate(hypotheses, signals, conflicts)
     hypotheses = _prefer_lock(hypotheses, grouped)
+    hypotheses = enforce(hypotheses, items)
     if not hypotheses:
         return None
     chain, rejected_cycles = build_chain(signals)
@@ -485,10 +529,19 @@ def _label_support(hypotheses: list[dict], items: list[dict], relations: list[di
         clusters = independent_ids(support, items)
         mostly_duplicates = bool(support) and sum(1 for evidence_id in support if evidence_id in duplicates) * 2 > len(support)
         classification = item["details"].get("classification")
+        verification_status = item["details"].get("verification_status")
         if item["category"] in _NEVER_CONFIRM:
             label = "unconfirmed"
         elif item.get("contradicting") and item["confidence"] == "low":
             label = "contradicted"
+        elif verification_status == "insufficient_evidence":
+            label = "insufficient_evidence"
+        elif verification_status == "supported_inference":
+            label = "weakly_supported"
+        elif verification_status == "rejected":
+            label = "contradicted"
+        elif verification_status == "hypothesis":
+            label = "unconfirmed"
         elif not support or (classification not in {"observed", "derived"} and not clusters):
             label = "insufficient_evidence"
         elif item["confidence"] == "high" and len(clusters) >= 2 and not mostly_duplicates and not item.get("contradicting"):
@@ -618,7 +671,9 @@ def _numbers(text: str) -> dict[str, int]:
         "connections_total": r"connections_total\s*[:=]\s*(\d+)",
         "active": r"(?<![a-z_])active\s*[:=]\s*(\d+)",
         "idle": r"(?<![a-z_])idle\s*[:=]\s*(\d+)",
-        "duration_ms": r"duration(?:_ms)?\s*[:=]\s*(\d+)",
+        "duration_ms": r"(?<![a-z_])duration(?:_ms)?\s*[:=]\s*(\d+)",
+        "held_ms": r"held_duration_ms\s*[:=]\s*(\d+)",
+        "checkout_duration_ms": r"checkout_duration_ms\s*[:=]\s*(\d+)",
         "memory_mb": r"memory_mb\s*[:=]\s*(\d+)",
         "disk": r"disk_used_percent\s*[:=]\s*(\d+)",
         "desired_replicas": r"desired_replicas\s*[:=]\s*(\d+)",
@@ -684,17 +739,35 @@ def _signals(item: dict) -> list[dict]:
         add("leak_phrase", text)
     if numbers.get("idle") is not None and numbers.get("active") is not None and numbers.get("connections_total") is not None:
         add("connection_sample", text, sample=numbers)
-    if "deadlock" in lowered or "lock wait" in lowered:
+    if is_lock_wait(text):
         add("lock_wait", text)
-    if "deadlock" in lowered or "lock wait" in lowered or re.search(r"slow query", lowered):
+    if is_lock_blocking(text):
+        add("lock_blocking", text)
+    if is_measured_query(text):
         add("slow_query", text)
-    if numbers.get("duration_ms", 0) >= 1000 and "span " not in lowered:
-        add("slow_query", text)
+    elif is_unidentified_query_duration(text):
+        add("unidentified_query_duration", text)
+    if is_sql_filter(text):
+        add("sql_statement", text)
+    if is_explain(text):
+        add("explain_plan", text)
+    if is_index_metadata(text):
+        add("index_metadata", text)
+    if re.search(r"connection checked out|checked out connection|database connection checkout", lowered):
+        add("checkout", text)
+    if re.search(r"returned to the pool|connection check-?in\b", lowered):
+        add("checkin", text)
+    if "graph execution" in lowered:
+        add("graph_execution", text)
+    if re.search(r"queuepool limit of size\s+\d+", lowered) and re.search(r"reached|timed out|exhaust", lowered):
+        add("queuepool_limit", text)
     if numbers.get("duration_ms", 0) >= 1500 and "span " in lowered and "error=true" in lowered.replace(" ", ""):
         add("slow_span", text)
     if re.search(r"upstream timed out|deadline exceeded|context deadline|dependency timeout|status=504", lowered):
         add("upstream_timeout", text)
-    if "redis" in lowered and re.search(r"refused|econnrefused|6379|connection reset|loading redis", lowered):
+    if "redis" in lowered and not re.search(r"\bping ok\b", lowered) and re.search(
+        r"refused|econnrefused|6379|connection reset|loading redis|unavailable|connection failed", lowered
+    ):
         add("redis_down", text)
     if numbers.get("memory_mb") is not None:
         add("memory_sample", text, sample=numbers["memory_mb"])
@@ -721,7 +794,13 @@ def _signals(item: dict) -> list[dict]:
             add("network", text)
     if re.search(r"temporary failure in name resolution|name or service not known|nxdomain|dns lookup failed", lowered):
         add("dns_failure", text)
-    if "redis" not in lowered and re.search(r"connection timed out|tcp connect timeout|etimedout|connect timeout", lowered):
+    if (
+        "redis" not in lowered
+        and "queuepool" not in lowered
+        and "pool timeout" not in lowered
+        and "checkout timeout" not in lowered
+        and re.search(r"connection timed out|tcp connect timeout|etimedout|connect timeout", lowered)
+    ):
         add("tcp_connect", text)
     if re.search(r"certificate has expired|certificate expired|x509: certificate|tls handshake", lowered):
         add("tls_expired", text)
@@ -1013,22 +1092,102 @@ def _hypotheses(
                 missing=[] if series or checkout else ["Connection samples over time, split by state."],
             )
         )
-    if grouped.get("slow_query") or grouped.get("slow_span"):
-        support = _ids((grouped.get("slow_query") or []) + (grouped.get("slow_span") or []))
+    direct_pool = (grouped.get("queuepool_limit") or []) + (grouped.get("pool_timeout") or []) + (grouped.get("too_many_connections") or [])
+    if direct_pool and not any(item["category"] == "connection_pool_exhaustion" for item in built):
+        support = _ids(direct_pool)
+        quote = " ".join(direct_pool[0]["detail"].split())[:220]
+        built.append(
+            _hypothesis(
+                "connection_pool_exhaustion",
+                f"The connection pool rejected a checkout. {quote}",
+                support,
+                classification="observed",
+                confidence="high" if len(support) >= 2 else "medium",
+                reason="A pool limit, checkout timeout, or connection refusal is in the cited rows. A slow SQL statement was not substituted for it.",
+                assumptions=["The cited pool is the one serving the failing requests."],
+                tests=["Compare checkout wait time with pg_stat_activity during the same seconds."],
+                confirm=["Checkouts time out or the server refuses connections while the pool is full."],
+                reject=["The pool has free connections and the errors come from another layer."],
+                missing=[],
+            )
+        )
+    measured = [signal for signal in (grouped.get("slow_query") or []) if is_measured_query(signal.get("detail") or "")]
+    if measured:
+        support = _ids(measured)
+        quotes = [" ".join(signal["detail"].split())[:160] for signal in measured[:3]]
         built.append(
             _hypothesis(
                 "slow_query",
-                "At least one cited statement or span spent long enough to hold a lock or a connection.",
+                "Measured query execution. " + " ".join(quotes),
                 support,
                 classification="observed",
                 confidence="high" if len(support) >= 2 else "low",
-                reason="The duration or lock text is in the cited evidence.",
-                assumptions=["The slow statement ran during the incident window."],
-                tests=["Compare pg_stat_statements for that query with the lock snapshot."],
-                confirm=["The same statement is slow or waiting on a lock at the incident time."],
-                reject=["Query time stays low and the errors come from a different layer."],
+                reason="The cited row has a SQL statement or an identified slow query and a measured execution duration.",
+                assumptions=["The measured statement ran during the incident window."],
+                tests=["Compare pg_stat_statements for that statement at the incident time."],
+                confirm=["The same statement's execution duration is high at the incident time."],
+                reject=["No statement duration is measured and the wait is a pool checkout or a lock."],
             )
         )
+    elif grouped.get("unidentified_query_duration"):
+        support = _ids(grouped["unidentified_query_duration"])
+        built.append(
+            _hypothesis(
+                "slow_query",
+                "A duration was recorded without a SQL statement on the same row. This is not a verified slow query.",
+                support,
+                classification="hypothesis",
+                confidence="low",
+                reason="The duration does not identify the statement that ran.",
+                assumptions=[],
+                tests=["Read the statement text or db.statement for that duration."],
+                confirm=["The same row contains the SQL statement and the execution duration."],
+                reject=["The duration is a checkout, a hold, a graph interval, or a request interval."],
+                missing=["The SQL statement or db.statement on the same row as the duration."],
+            )
+        )
+    elif grouped.get("slow_span"):
+        support = _ids(grouped["slow_span"])
+        built.append(
+            _hypothesis(
+                "slow_query",
+                "A cited span was long. No SQL statement or measured query duration was attached, so this is not a verified slow query.",
+                support,
+                classification="inference",
+                confidence="low",
+                reason="Span duration is not a SQL execution duration.",
+                assumptions=[],
+                tests=["Read the database span or slow-query log for the same trace."],
+                confirm=["A statement on that trace has a measured execution duration."],
+                reject=["The span is application time or a connection hold."],
+                missing=["A SQL statement or database span with a measured execution duration."],
+            )
+        )
+    sql_rows = grouped.get("sql_statement") or []
+    explain_rows = grouped.get("explain_plan") or []
+    index_rows = grouped.get("index_metadata") or []
+    if sql_rows and explain_rows and index_rows:
+        support = _ids(sql_rows + explain_rows + index_rows)
+        table, columns = index_target([{"content": signal.get("detail") or ""} for signal in sql_rows + explain_rows + index_rows])
+        target = f"{table} ({columns})" if table and columns else table or columns or "the cited table and columns"
+        built.append(
+            _hypothesis(
+                "missing_index",
+                (
+                    f"The cited plan and index metadata support an index review for {target}. "
+                    "The recommendation is limited to those columns."
+                ),
+                support,
+                classification="observed",
+                confidence="high" if len(support) >= 2 else "medium",
+                reason="SQL filters, an EXPLAIN plan, and index metadata are all in the cited rows.",
+                assumptions=["The plan is for the statement that was slow during the incident."],
+                tests=["Compare the plan's filter columns with pg_indexes for that table."],
+                confirm=["EXPLAIN shows a sequential scan on the cited filter and no matching index."],
+                reject=["An index already covers the cited filter, or the plan was not for this statement."],
+            )
+        )
+        built[-1]["details"]["index_target"] = target
     if grouped.get("upstream_timeout"):
         support = _ids(grouped["upstream_timeout"])
         built.append(
@@ -1355,21 +1514,31 @@ def _hypotheses(
                 reject=["CPU returns to baseline while the errors continue."],
             )
         )
-    if grouped.get("lock_wait"):
-        support = _ids(grouped["lock_wait"])
+    if grouped.get("lock_wait") or grouped.get("lock_blocking"):
+        waiting = grouped.get("lock_wait") or []
+        blocking = grouped.get("lock_blocking") or []
+        support = _ids(waiting + blocking)
+        quote = " ".join((waiting or blocking)[0]["detail"].split())[:180]
+        established = bool(blocking)
         built.append(
             _hypothesis(
                 "lock_contention",
-                "Cited database lines describe a lock wait or a deadlock. The waiting statement is observed. The blocking session is not, unless a snapshot names it.",
+                (
+                    f"Lock contention is cited with a deadlock or a blocking session. {quote}"
+                    if established
+                    else f"A lock wait is cited. No blocking transaction, pg_locks snapshot, or deadlock was attached. {quote}"
+                ),
                 support,
-                classification="observed",
-                confidence="high" if len(support) >= 2 else "medium",
-                reason="Lock or deadlock text is in the cited evidence.",
+                classification="observed" if established else "inference",
+                confidence="high" if established and len(support) >= 2 else "medium" if established else "low",
+                reason="A deadlock or blocking session is in the cited rows."
+                if established
+                else "A lock wait without a blocking session is not verified lock contention.",
                 assumptions=["The lock is on the relation the failing request uses."],
                 tests=["Read pg_stat_activity and pg_locks for the blocking session at that timestamp."],
                 confirm=["A session is waiting on a lock held by another session at the incident time."],
                 reject=["Lock waits are absent and the errors are connection refusals or timeouts elsewhere."],
-                missing=["pg_locks or a blocking-pid snapshot from the same timestamp."],
+                missing=[] if established else ["A blocking transaction, pg_locks snapshot, or deadlock detail from the same window."],
             )
         )
     if grouped.get("packet_loss"):
@@ -1505,6 +1674,9 @@ def _deploy_follows_errors(signals: list[dict]) -> bool:
 
 
 def _decision(leading: dict, items: list[dict] | None = None) -> str:
+    status = (leading.get("details") or {}).get("verification_status")
+    if status in {"insufficient_evidence", "hypothesis", "rejected", "supported_inference"}:
+        return "plausible"
     if leading["category"] in _NEVER_CONFIRM:
         return "plausible"
     support = leading["supporting"]
@@ -1633,9 +1805,14 @@ def _recommendations(leading: dict, calculations: dict) -> list[dict]:
             "Confirm idle sessions stop growing after the path returns connections.",
         ),
         "slow_query": (
-            "Capture the cited statement's plan and lock waits before changing indexes.",
+            "Capture the cited statement's plan before changing the query. Duration alone does not identify the access path.",
+            "Changing the statement can shift load onto another query.",
+            "The cited statement's execution duration drops.",
+        ),
+        "missing_index": (
+            "Review an index only for the table and columns named in the cited plan and index metadata.",
             "A new index can slow writes. Review it on a replica or a quiet window.",
-            "The cited statement's duration drops and lock waits clear.",
+            "EXPLAIN for the cited statement stops scanning those filter columns.",
         ),
         "upstream_timeout": (
             "Check the cited dependency's error rate and latency before changing this service's timeout.",
@@ -1723,6 +1900,13 @@ def _recommendations(leading: dict, calculations: dict) -> list[dict]:
             "Queue depth stops growing and lag falls.",
         ),
     }
+    if category == "missing_index":
+        target = (leading.get("details") or {}).get("index_target") or "the cited table and columns"
+        specific["missing_index"] = (
+            f"Review an index for {target}. Use only the cited plan and index metadata. Do not add an index that those rows do not name.",
+            "A new index can slow writes. Review it on a replica or a quiet window.",
+            "EXPLAIN for the cited statement stops scanning those filter columns.",
+        )
     action, risk, check = specific.get(
         category,
         (
@@ -1857,10 +2041,62 @@ def _material_claims(
             "classification": classification,
             "sources": _sources(ids, by_id),
             "anchors": _anchors(ids, by_id),
+            "finding_id": leading["details"].get("hypothesis_id") or f"h-{leading.get('category')}",
+            "verification_status": leading["details"].get("verification_status") or "",
+            "evidence_type": leading["details"].get("evidence_type") or "",
+            "supporting_quotes": leading["details"].get("supporting_quotes") or [],
+            "missing_evidence": list(leading.get("missing") or []),
+            "recommended_next_steps": leading["details"].get("recommended_next_steps") or [],
+            "confidence": leading.get("confidence") or "",
+            "causal_relationship": leading["details"].get("relation") or "",
         }
         if isinstance(calculation, dict):
             root["calculation"] = calculation
         add(root)
+
+    by_kind: dict[str, list[dict]] = {}
+    for signal in signals or []:
+        by_kind.setdefault(str(signal.get("kind") or ""), []).append(signal)
+    if by_kind.get("checkout") and by_kind.get("checkin") and not any(
+        is_measured_query(str(signal.get("detail") or "")) for signal in by_kind.get("slow_query") or []
+    ):
+        retained: list[str] = []
+        for kind in ("checkout", "checkin", "graph_execution"):
+            for signal in by_kind.get(kind) or []:
+                evidence_id = str(signal.get("evidence_id") or "")
+                if evidence_id in by_id and evidence_id not in retained:
+                    retained.append(evidence_id)
+        if retained:
+            rows = [by_id[evidence_id] for evidence_id in retained]
+            sentence = "A connection was checked out and later returned to the pool."
+            if by_kind.get("graph_execution"):
+                sentence += " It stayed checked out while graph execution was recorded."
+            sentence += (
+                " No SQL statement or query execution duration was measured for that interval."
+                " Holding a connection is not a measured query."
+            )
+            add(
+                {
+                    "claim_type": "observation",
+                    "text": cite(sentence, rows),
+                    "evidence_ids": retained,
+                    "contradicting_ids": [],
+                    "support": "observed",
+                    "classification": "observed",
+                    "verification_status": "verified",
+                    "evidence_type": "direct",
+                    "finding_id": "cl-connection-retention",
+                    "sources": _sources(retained, by_id),
+                    "anchors": _anchors(retained, by_id),
+                    "supporting_quotes": [snippet(str(row.get("content") or "")) for row in rows if snippet(str(row.get("content") or ""))],
+                    "missing_evidence": ["A SQL statement or database span with a measured execution duration."],
+                    "recommended_next_steps": [
+                        "Collect the statement text and its execution duration before calling this a slow query."
+                    ],
+                    "confidence": "high",
+                    "causal_relationship": "observed_failure",
+                }
+            )
 
     if timeline:
         chosen: list[str] = []
@@ -1870,12 +2106,15 @@ def _material_claims(
                 chosen.append(evidence_id)
         if chosen:
             unknown = any(not event.get("timezone_known") for event in timeline)
-            rows = [by_id[evidence_id] for evidence_id in chosen]
             if unknown:
+                rows = [by_id[evidence_id] for evidence_id in chosen]
+                cited_ids = chosen
                 text = cite("A timeline timestamp has timezone unknown and stays unknown.", rows)
                 timeline_support = "unconfirmed"
                 timeline_class = "hypothesis"
             else:
+                cited_ids = [chosen[0]]
+                rows = [by_id[chosen[0]]]
                 text = cite(f"Timeline: {timeline[0]['summary']}", rows)
                 timeline_support = "observed"
                 timeline_class = "observed"
@@ -1883,12 +2122,12 @@ def _material_claims(
                 {
                     "claim_type": "timeline",
                     "text": text,
-                    "evidence_ids": chosen,
+                    "evidence_ids": cited_ids,
                     "contradicting_ids": [],
                     "support": timeline_support,
                     "classification": timeline_class,
-                    "sources": _sources(chosen, by_id),
-                    "anchors": _anchors(chosen, by_id),
+                    "sources": _sources(cited_ids, by_id),
+                    "anchors": _anchors(cited_ids, by_id),
                 }
             )
 
@@ -2014,7 +2253,12 @@ def _sections(**kwargs: Any) -> dict[str, str]:
     for event in timeline[:12]:
         lines.append(f"{event['timestamp']} — {event['summary']} ({event['evidence_id']})")
     conflict_text = " ".join(item["summary"] for item in kwargs["conflicts"])
-    confirmed = leading["description"] if decision == "supported" else "Nothing is confirmed yet."
+    verified = [
+        item["description"]
+        for item in hypotheses
+        if (item.get("details") or {}).get("verification_status") == "verified"
+    ]
+    confirmed = " ".join(verified) if verified else "Nothing is confirmed yet."
     hypothesis_lines = [
         f"H{item['rank']} {item['category']} ({item['confidence']}): {item['description']}" for item in hypotheses
     ]
@@ -2038,7 +2282,16 @@ def _sections(**kwargs: Any) -> dict[str, str]:
         "supporting_evidence": ", ".join(leading["supporting"]) or "none",
         "contradicting_evidence": (", ".join(leading["contradicting"]) or "none") + (f" {conflict_text}" if conflict_text else ""),
         "confidence_assessment": f"{leading['confidence']}. {leading['confidence_reason']}",
-        "missing_evidence": "\n".join(item["artifact"] for item in requests) or "No extra artifact was required for the leading hypothesis.",
+        "missing_evidence": "\n".join(
+            [item["artifact"] for item in requests]
+            + [
+                f"{hypothesis['category']}: {gap}"
+                for hypothesis in hypotheses
+                for gap in (hypothesis.get("missing") or [])
+                if (hypothesis.get("details") or {}).get("verification_status") != "verified"
+            ]
+        )
+        or "No extra artifact was required for the leading hypothesis.",
         "immediate_remediation": immediate,
         "long_term_corrective_actions": long_term,
         "operational_risks": risks,

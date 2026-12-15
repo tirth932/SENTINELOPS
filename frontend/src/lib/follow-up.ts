@@ -10,6 +10,7 @@ export type ThreadMessage = {
   role: "agent" | "you";
   text: string;
   at: string;
+  note?: string;
 };
 
 type ReportSlice = {
@@ -54,7 +55,15 @@ export function followUpThread(events: ThreadEvent[], report: ReportSlice | null
     }
     if (event.kind === "answer") {
       const text = textOf(event.payload.text);
-      if (text) messages.push({ id: `answer-${event.seq}`, role: "agent", text, at: event.created_at });
+      const grounding = event.payload.grounding;
+      const record = grounding && typeof grounding === "object" ? (grounding as { accepted?: boolean; missing?: unknown }) : null;
+      const missing = Array.isArray(record?.missing) ? record.missing.map((item) => String(item)).filter(Boolean) : [];
+      const note = missing.length
+        ? `Missing evidence: ${missing.join("; ")}`
+        : record && record.accepted === false
+          ? "Checked against stored evidence. Unsupported claims were not kept."
+          : "";
+      if (text) messages.push({ id: `answer-${event.seq}`, role: "agent", text, at: event.created_at, note: note || undefined });
     }
   }
   if (!messages.some((item) => item.id.startsWith("report-"))) {

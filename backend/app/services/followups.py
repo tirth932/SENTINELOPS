@@ -9,12 +9,15 @@ from app.agents.report import scrub
 from app.config import get_settings
 
 _SYSTEM = (
-    "You answer a follow-up on a finished investigation. Use only the investigation record. "
-    "Answer every numbered point. Use figures and names that are written in the record. "
-    "If one point is not in the record, say that for that point only and continue. "
-    "Mark each point as confirmed from stored evidence, stated by the operator, or not in the record. "
-    "Cite an evidence id only when that id is in the record. "
-    "Do not invent traces, metrics, log lines, or evidence ids. Do not claim a change was executed. "
+    "You answer a follow-up on a finished investigation. "
+    "Facts may come only from the Source evidence section. "
+    "Verified findings were recomputed from those rows. "
+    "Previous assistant statements are conversation context, not evidence, and may be wrong. "
+    "Operator notes are unverified. "
+    "If the source evidence does not contain a SQL statement, duration, lock, span, or index, say it is not in the investigation. "
+    "Do not promote a hypothesis into a verified cause. "
+    "Cite an evidence id only when that id is in Source evidence. "
+    "Do not invent traces, metrics, log lines, SQL, or evidence ids. Do not claim a change was executed. "
     "Format the reply as Markdown, not HTML. "
     "Put each numbered point title on its own line in bold, then one short paragraph. "
     "Use a bullet list for grouped findings. "
@@ -47,6 +50,25 @@ def _clip(value: object, limit: int = 2000) -> str:
     return text[:limit].rstrip() + "…"
 
 
+def _verified_findings(evidence: list[dict], context: dict) -> str:
+    from app.evidence.engine import analyze_evidence
+
+    rows = [item for item in evidence if item.get("source_type") not in {"report", "history"}]
+    analysis = analyze_evidence(rows, title=str(context.get("title") or ""), description=str(context.get("description") or ""))
+    if not analysis:
+        return "Verified findings\nNo finding was verified from the stored evidence."
+    lines = []
+    for item in analysis.get("hypotheses") or []:
+        status = (item.get("details") or {}).get("verification_status") or ""
+        if status != "verified":
+            continue
+        cited = ", ".join(item.get("supporting") or []) or "none"
+        lines.append(f"{item.get('category')} ({status}): {item.get('description')} Cited: {cited}")
+    if not lines:
+        return "Verified findings\nNo finding was verified from the stored evidence. Recomputed from stored rows, not from the saved summary."
+    return "Verified findings\nRecomputed from stored evidence. The saved summary was not used.\n" + "\n".join(lines)
+
+
 def record_text(record: dict | None) -> str:
     record = record or {}
     if "summary" in record or "root_cause" in record:
@@ -69,22 +91,49 @@ def record_text(record: dict | None) -> str:
         if str(context.get(key) or "").strip()
     ]
     if context_lines:
-        sections.append("Operator record\n" + "\n".join(context_lines))
+        sections.append("Operator-provided context, unverified\n" + "\n".join(context_lines))
     raw_evidence = record.get("evidence")
-    evidence = raw_evidence if isinstance(raw_evidence, list) else []
-    evidence_lines = []
+    evidence = [item for item in (raw_evidence if isinstance(raw_evidence, list) else []) if isinstance(item, dict)]
+    source_lines = []
+    operator_lines = []
     for item in evidence:
-        if not isinstance(item, dict):
-            continue
         evidence_id = str(item.get("id") or "").strip()
         content = _clip(item.get("content"), 2000)
-        if evidence_id and content:
-            evidence_lines.append(f"{evidence_id} ({item.get('source_type') or 'record'}): {content}")
-    if evidence_lines:
-        sections.append("Stored evidence\n" + "\n".join(evidence_lines))
+        if not evidence_id or not content:
+            continue
+        line = f"{evidence_id} ({item.get('source_type') or 'record'}): {content}"
+        if item.get("source_type") in {"report", "history"}:
+            operator_lines.append(line)
+        else:
+            source_lines.append(line)
+    if source_lines:
+        sections.append("Source evidence\nOnly this section can establish a fact.\n" + "\n".join(source_lines))
+    if operator_lines:
+        sections.append("Operator-provided hypotheses, unverified\n" + "\n".join(operator_lines))
+    sections.append(_verified_findings(evidence, context))
     findings = report_text(record.get("report") if isinstance(record.get("report"), dict) else None)
     if findings:
-        sections.append("Written findings\n" + findings)
+        sections.append(
+            "Previous assistant statements from the saved report are conversation context, NOT evidence, and may be wrong.\n"
+            + findings
+        )
+    raw_conversation = record.get("conversation")
+    conversation = raw_conversation if isinstance(raw_conversation, list) else []
+    turns = []
+    for turn in conversation:
+        if not isinstance(turn, dict):
+            continue
+        text = _clip(turn.get("text"), 1500)
+        if not text:
+            continue
+        role = "Operator question" if turn.get("role") == "user" else "Previous assistant statement"
+        turns.append(f"{role}: {text}")
+    if turns:
+        sections.append(
+            "Previous assistant statements are conversation context, NOT evidence, and may be wrong.\n" + "\n".join(turns)
+        )
+    if not source_lines and not operator_lines and not context_lines and not findings and not turns:
+        return ""
     return "\n\n".join(sections)
 
 
@@ -161,7 +210,89 @@ def _intent(question: str) -> str | None:
         return "diagnostic"
     if re.search(r"database (evidence|was healthy|set aside)|ignore the database|without the database", asked):
         return "without_db"
+    if re.search(
+        r"exact sql|sql statement|query duration|execution duration|"
+        r"which (?:database )?index|what index|index name|index should i|"
+        r"explain analyze|explain plan|blocking (?:transaction|session|pid)|database span",
+        asked,
+    ):
+        return "artifact_request"
     return None
+
+
+def _artifact_answer(question: str, evidence: list[dict]) -> str:
+    from app.evidence.grounding import find_artifacts
+
+    asked = question.lower()
+    kinds: list[str] = []
+    if re.search(r"sql", asked):
+        kinds.append("sql")
+    if re.search(r"duration|how long", asked):
+        kinds.append("query_duration")
+    if re.search(r"index", asked):
+        kinds.extend(["sql", "explain", "index"])
+    if re.search(r"lock|blocking", asked):
+        kinds.append("lock")
+    if re.search(r"explain", asked):
+        kinds.append("explain")
+    if re.search(r"span", asked):
+        kinds.append("db_span")
+    if not kinds:
+        kinds = ["sql", "query_duration"]
+    found: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for kind in kinds:
+        for item in find_artifacts(kind, evidence):
+            key = (item["id"], item["kind"])
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append(item)
+    if found and "index" not in asked:
+        lines = [f"{item['kind']} in {item['id']}: {item['quote']}" for item in found]
+        return (
+            "Confirmed from stored evidence:\n"
+            + "\n".join(lines)
+            + "\nPrevious assistant statements were not used as evidence."
+        )
+    if "index" in asked:
+        from app.evidence.grounding import index_evidence_present, index_target
+
+        if index_evidence_present(evidence):
+            table, columns = index_target(evidence)
+            target = f"{table} ({columns})" if table and columns else table or columns
+            cited = ", ".join(item["id"] for item in found) or "the cited rows"
+            return (
+                f"Confirmed: an index review is limited to {target}, cited in {cited}. "
+                "No index was invented.\n"
+                "Previous assistant statements were not used as evidence."
+            )
+        return (
+            "Confirmed: the stored evidence does not support an index recommendation.\n"
+            "Unknown: which index to create.\n"
+            "Missing evidence: the SQL statement, its WHERE or JOIN columns, EXPLAIN ANALYZE output, and index metadata.\n"
+            "Required to verify: those four artifacts for the same statement.\n"
+            "Previous assistant statements were not used as evidence."
+        )
+    missing = []
+    if "sql" in kinds:
+        missing.append("the SQL statement")
+    if "query_duration" in kinds:
+        missing.append("the execution duration")
+    if "lock" in kinds:
+        missing.append("a blocking transaction or lock diagnostic")
+    if "db_span" in kinds:
+        missing.append("a database span")
+    if "explain" in kinds:
+        missing.append("EXPLAIN ANALYZE output")
+    joined = ", ".join(missing) or "the requested artifact"
+    return (
+        f"Confirmed: the investigation does not contain {joined}.\n"
+        "Unknown: that value was not measured in the stored rows.\n"
+        f"Missing evidence: {joined}.\n"
+        "Required to verify: a stored row that contains that artifact.\n"
+        "Previous assistant statements were not used as evidence."
+    )
 
 
 def _looks_like_database(item: dict) -> bool:
@@ -193,6 +324,8 @@ def deterministic_followup(question: str, record: dict | None) -> str | None:
     record = record or {}
     raw_rows = record.get("evidence")
     evidence = [item for item in (raw_rows if isinstance(raw_rows, list) else []) if isinstance(item, dict)]
+    if intent == "artifact_request":
+        return _artifact_answer(question, evidence)
     raw_report = record.get("report")
     report = raw_report if isinstance(raw_report, dict) else {}
     raw_cause = report.get("root_cause")
@@ -318,46 +451,95 @@ def deterministic_followup(question: str, record: dict | None) -> str | None:
     )
 
 
-async def answer_question(question: str, record: dict | None) -> str:
+def _verified_categories(evidence: list[dict], context: dict) -> set[str]:
+    from app.evidence.engine import analyze_evidence
+
+    rows = [item for item in evidence if isinstance(item, dict) and item.get("source_type") not in {"report", "history"}]
+    analysis = analyze_evidence(rows, title=str(context.get("title") or ""), description=str(context.get("description") or ""))
+    if not analysis:
+        return set()
+    return {
+        str(item.get("category"))
+        for item in analysis.get("hypotheses") or []
+        if (item.get("details") or {}).get("verification_status") == "verified" and item.get("category")
+    }
+
+
+def _usage_from(raw: dict | None) -> dict:
+    raw = raw or {}
+    return {
+        "input_tokens": int(raw.get("input_tokens") or 0),
+        "output_tokens": int(raw.get("output_tokens") or 0),
+        "estimated_cost_usd": float(raw.get("estimated_cost_usd") or 0.0),
+    }
+
+
+async def answer_question_full(question: str, record: dict | None) -> dict:
+    """Answer a follow-up and return the text, token usage, and grounding result."""
+
     record = dict(record or {})
+    empty_usage = _usage_from({})
     direct = deterministic_followup(question, record)
     if direct:
-        return direct
+        return {"text": direct, "usage": empty_usage, "grounding": {"accepted": True, "reasons": [], "missing": []}}
     raw_evidence = record.get("evidence")
     evidence = [item for item in (raw_evidence if isinstance(raw_evidence, list) else []) if isinstance(item, dict)]
     raw_report = record.get("report")
     report = raw_report if isinstance(raw_report, dict) else {}
     matched, specific = filter_evidence(question, evidence, report)
     if specific and not matched:
-        return "No stored evidence matched that question. Nothing was invented."
+        text = "No stored evidence matched that question. Nothing was invented."
+        return {"text": text, "usage": empty_usage, "grounding": {"accepted": True, "reasons": [], "missing": []}}
     if specific:
         record = {**record, "evidence": matched}
+        evidence = matched
     fallback = grounded_answer(record)
     dossier = scrub(record_text(record))
     if not dossier:
-        return fallback
+        return {"text": fallback, "usage": empty_usage, "grounding": {"accepted": True, "reasons": [], "missing": []}}
     provider = build_provider(get_settings())
     if provider.name != "groq":
-        return fallback
+        return {"text": fallback, "usage": empty_usage, "grounding": {"accepted": True, "reasons": ["model_unconfigured"], "missing": []}}
     try:
-        text, _usage = await provider.narrate(
+        text, raw_usage = await provider.narrate(
             _SYSTEM,
             f"Investigation record:\n{dossier[:12000]}\n\nQuestion:\n{question.strip()}",
             max_tokens=4096,
         )
     except Exception:  # noqa: BLE001 — a model failure still leaves the stored record as the reply
-        return fallback
+        return {"text": fallback, "usage": empty_usage, "grounding": {"accepted": False, "reasons": ["model_error"], "missing": []}}
+    usage = _usage_from(raw_usage if isinstance(raw_usage, dict) else {})
     cleaned = text.strip()
-    if not cleaned:
-        return fallback
+    raw_context = record.get("context")
+    context = raw_context if isinstance(raw_context, dict) else {}
+    verified = _verified_categories(evidence, context)
+    from app.evidence.grounding import guard_answer
+
+    accepted_guard, reasons = guard_answer(cleaned, evidence, verified)
+    if not accepted_guard:
+        replacement = _artifact_answer(question, evidence)
+        return {
+            "text": replacement,
+            "usage": usage,
+            "grounding": {"accepted": False, "reasons": reasons, "missing": reasons, "verified_categories": sorted(verified)},
+        }
     from app.agents.report import accept_narrative
 
-    raw_evidence = record.get("evidence") if isinstance(record, dict) else None
-    evidence_rows = raw_evidence if isinstance(raw_evidence, list) else []
-    evidence_ids = {
-        str(item.get("id"))
-        for item in evidence_rows
-        if isinstance(item, dict) and item.get("id")
-    }
+    evidence_ids = {str(item.get("id")) for item in evidence if item.get("id")}
     accepted = accept_narrative(cleaned, evidence_ids, False)
-    return accepted or fallback
+    if not accepted:
+        return {
+            "text": fallback,
+            "usage": usage,
+            "grounding": {"accepted": False, "reasons": ["narrative_rejected"], "missing": [], "verified_categories": sorted(verified)},
+        }
+    return {
+        "text": accepted,
+        "usage": usage,
+        "grounding": {"accepted": True, "reasons": [], "missing": [], "verified_categories": sorted(verified)},
+    }
+
+
+async def answer_question(question: str, record: dict | None) -> str:
+    result = await answer_question_full(question, record)
+    return str(result.get("text") or "")

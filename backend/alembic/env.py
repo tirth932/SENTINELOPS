@@ -1,11 +1,11 @@
 """Alembic environment. The URL comes from application settings."""
 
-from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from alembic import context
+from app import models  # noqa: F401
 from app.config import alembic_config_url, get_settings
 from app.db import Base
-from app import models  # noqa: F401
 
 config = context.config
 

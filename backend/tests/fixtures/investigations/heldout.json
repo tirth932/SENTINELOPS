@@ -5,7 +5,7 @@
     "title": "Database latency and packet loss together",
     "description": "Checkout is slow and the network reports drops. Do not force one cause.",
     "files": {
-      "app.log": "2026-04-01T10:00:00Z ERROR slow query duration: 2200 ms\n2026-04-01T10:00:02Z ERROR slow query duration: 3400 ms on orders\n2026-04-01T10:00:04Z ERROR packet loss on eth0 drops=120\n2026-04-01T10:00:06Z ERROR packets dropped interface=eth0 count=80\n"
+      "app.log": "2026-04-01T10:00:00Z ERROR slow query duration: 2200 ms query=SELECT * FROM orders WHERE id=$1\n2026-04-01T10:00:02Z ERROR slow query duration: 3400 ms query=SELECT * FROM orders WHERE id=$1 on orders\n2026-04-01T10:00:04Z ERROR packet loss on eth0 drops=120\n2026-04-01T10:00:06Z ERROR packets dropped interface=eth0 count=80\n"
     }
   },
   {

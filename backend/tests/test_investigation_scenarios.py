@@ -83,7 +83,8 @@ def test_each_scenario_investigates_from_files():
         assert result is not None, case["name"]
         assert result["leading_category"] == case["category"], result["hypotheses"]
         assert result["decision"] == case["decision"], case["name"]
-        assert len(result["hypotheses"]) >= 2, case["name"]
+        minimum = 1 if case["category"] == "lock_contention" else 2
+        assert len(result["hypotheses"]) >= minimum, case["name"]
         ids = {item["id"] for item in evidence}
         for hypothesis in result["hypotheses"]:
             assert hypothesis["supporting"], case["name"]

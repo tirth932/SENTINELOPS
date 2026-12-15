@@ -27,10 +27,10 @@
     "title": "Orders lock and time out",
     "description": "Checkout waits on the database.",
     "category": "slow_query",
-    "decision": "supported",
+    "decision": "multiple",
     "files": {
       "pool.yaml": "instances: 2\npool_size: 10\nmax_connections: 200\n",
-      "db.log": "2026-04-01T10:12:00Z ERROR deadlock detected on checkout\n2026-04-01T10:12:04Z ERROR lock wait timeout on orders\n2026-04-01T10:12:08Z ERROR slow query duration: 8421 ms\n"
+      "db.log": "2026-04-01T10:12:00Z ERROR deadlock detected on checkout\n2026-04-01T10:12:04Z ERROR lock wait timeout on orders\n2026-04-01T10:12:08Z ERROR slow query duration: 8421 ms query=SELECT * FROM orders WHERE id=$1\n2026-04-01T10:12:12Z ERROR slow query duration: 6100 ms query=SELECT * FROM orders WHERE id=$1\n"
     }
   },
   {
@@ -300,7 +300,7 @@
     "decision": "supported",
     "absent": ["connection_leak"],
     "files": {
-      "app.log": "2026-04-01T11:00:00Z connections_total=400 active=20 idle=20 checked_out=20 checked_in=20\n2026-04-01T11:00:05Z ERROR slow query duration: 2200 ms\n2026-04-01T11:00:08Z ERROR slow query duration: 3400 ms on orders\n2026-04-01T11:00:10Z ERROR redis connection refused 6379\n"
+      "app.log": "2026-04-01T11:00:00Z connections_total=400 active=20 idle=20 checked_out=20 checked_in=20\n2026-04-01T11:00:05Z ERROR slow query duration: 2200 ms query=SELECT * FROM orders WHERE id=$1\n2026-04-01T11:00:08Z ERROR slow query duration: 3400 ms query=SELECT * FROM orders WHERE id=$1 on orders\n2026-04-01T11:00:10Z ERROR redis connection refused 6379\n"
     }
   },
   {

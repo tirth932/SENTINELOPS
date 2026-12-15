@@ -176,6 +176,12 @@ export const statusCopy: Record<string, StatusCopy> = {
   rejected: { label: "Rejected", tone: "critical", meaning: "A claim was checked and did not hold.", next: "No fix should follow that claim." },
   multiple: { label: "More than one cause", tone: "warning", meaning: "Several problems are present at once.", next: "Do not treat this as a single fix." },
   needs_more: { label: "Another round", tone: "info", meaning: "The verifier wants one more pass. Two rounds is the maximum.", next: "Specialists look again, then the verifier decides." },
+  plausible: {
+    label: "Leading hypothesis, not verified",
+    tone: "warning",
+    meaning: "This is a hypothesis. The stored evidence does not verify it.",
+    next: "Read the missing evidence before treating it as the cause.",
+  },
 };
 
 export const glossary: Record<string, { term: string; definition: string }> = {

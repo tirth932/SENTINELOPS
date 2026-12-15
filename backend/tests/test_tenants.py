@@ -254,6 +254,17 @@ async def _two_organizations(stamp: str, body: dict, users: list[str]) -> None:
                 headers=headers_a,
             )
             assert asked.status_code == 201, asked.text
+            async with SessionLocal() as session:
+                answers = (
+                    await session.scalars(
+                        select(IncidentEvent)
+                        .where(IncidentEvent.incident_id == uuid.UUID(incident_id), IncidentEvent.kind == "answer")
+                        .order_by(IncidentEvent.seq.desc())
+                    )
+                ).all()
+                assert answers
+                assert "usage" in (answers[0].payload or {})
+                assert "grounding" in (answers[0].payload or {})
             history = await client.get(f"/api/v1/incidents/{incident_id}", headers=headers_a)
             assert history.status_code == 200
             assert question in history.text

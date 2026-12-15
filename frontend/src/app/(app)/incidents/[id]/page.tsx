@@ -15,7 +15,7 @@ import { publishAlerts, readSeen, rememberSeen } from "@/lib/alerts";
 import { causeCopy, explainFinding, humanize, lookupEvent, lookupStatus, lookupTool, relativeTime, riskLabel, tabIntros, tidyRecord } from "@/lib/copy";
 import { alertsForEvents, deriveFlowState } from "@/lib/copy/flow";
 import type { IncidentDetail, Recommendation } from "@/lib/types";
-import { attachmentStatusLabel, chainLabel, evidenceDeltaText, fileCountText, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "@/lib/investigation";
+import { attachmentStatusLabel, chainLabel, evidenceDeltaText, fileCountText, findingStatusLabel, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "@/lib/investigation";
 import { severityClass } from "@/lib/utils";
 
 function waitMessage(error: Error): string {
@@ -866,6 +866,7 @@ function ReportView({ data, onCite }: { data: IncidentDetail; onCite: (id: strin
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <h3 className="text-xs font-medium uppercase tracking-wide text-muted">Root cause</h3>
+          {cause?.status === "plausible" ? <p className="mt-2 text-sm">Leading hypothesis, not verified.</p> : null}
           <p className="mt-2 text-sm leading-6">{finding.headline}</p>
           {finding.detail ? <p className="mt-2 text-sm text-muted">{finding.detail}</p> : null}
           {cause?.category ? <p className="mt-3 text-sm text-muted">{causeCopy[cause.category]?.title || humanize(cause.category)}</p> : null}
@@ -891,7 +892,16 @@ function ReportView({ data, onCite }: { data: IncidentDetail; onCite: (id: strin
           {claims.map((claim) => (
             <li key={claim.evidence_ids.join("-") + claim.text} className="border-l-2 border-accent pl-3">
               <p className="text-sm leading-6">{claim.text}</p>
+              {findingStatusLabel(claim.verification_status, claim.classification) ? (
+                <Badge className="mt-2">{findingStatusLabel(claim.verification_status, claim.classification)}</Badge>
+              ) : null}
               {claim.classification ? <p className="mt-1 text-xs uppercase tracking-wide text-muted">{claim.classification}</p> : null}
+              {(claim.missing_evidence ?? []).length ? (
+                <p className="mt-1 text-xs text-muted">Missing evidence: {claim.missing_evidence?.join("; ")}</p>
+              ) : null}
+              {(claim.supporting_quotes ?? []).slice(0, 2).map((quote) => (
+                <p key={quote} className="mt-1 text-xs text-muted">“{quote}”</p>
+              ))}
               <div className="mt-2 flex flex-wrap gap-1">
                 {claim.evidence_ids.map((id) => (
                   <button key={id} type="button" className="rounded-full border border-border px-2 py-0.5 font-mono text-xs" onClick={() => onCite(id)}>

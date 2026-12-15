@@ -221,21 +221,31 @@ def build_hypotheses(evidence: list[dict]) -> list[dict[str, Any]]:
 
 def verify(
     hypotheses: list[dict],
+    evidence: list[dict] | None = None,
     *,
     rounds_completed: int,
     max_rounds: int,
     errors: list[str],
 ) -> dict[str, Any]:
+    from app.evidence.grounding import verify_hypothesis
+
     best = hypotheses[0] if hypotheses else None
+    cited_before = list(best.get("supporting") or []) if best is not None else []
+    if best is not None:
+        rows = {str(item.get("id")): item for item in evidence or [] if item.get("id")}
+        verify_hypothesis(best, rows)
+    support_count = len(cited_before)
     if best is None:
         decision = "insufficient"
-    elif best["contradicting"] and len(best["contradicting"]) >= len(best["supporting"]):
+    elif best["contradicting"] and len(best["contradicting"]) >= support_count:
         decision = "rejected"
     elif best["category"] == "multi_service_failure":
         decision = "multiple"
-    elif len(best["supporting"]) >= 2 and not best["contradicting"]:
+    elif (best.get("details") or {}).get("verification_status") not in {None, "verified"}:
+        decision = "insufficient"
+    elif support_count >= 2 and not best["contradicting"]:
         decision = "supported"
-    elif len(best["supporting"]) == 1 and not best["contradicting"] and best["category"] in {
+    elif support_count == 1 and not best["contradicting"] and best["category"] in {
         "connection_pool_exhaustion",
         "upstream_timeout",
         "slow_query",
@@ -279,7 +289,7 @@ def verify(
     }
 
 
-def remediation_for(category: str, service_name: str) -> dict[str, Any] | None:
+def remediation_for(category: str, service_name: str, evidence: list[dict] | None = None) -> dict[str, Any] | None:
     """SRE action for a verified category. Targets come from the category, not from hidden scenario ids."""
 
     table: dict[str, dict[str, Any]] = {
@@ -310,7 +320,7 @@ def remediation_for(category: str, service_name: str) -> dict[str, Any] | None:
         "slow_query": {
             "tool": "update_demo_configuration",
             "arguments": {"service": "postgres-db", "key": "enable_orders_customer_index", "value": "true"},
-            "reason": "A sequential orders read dominates latency.",
+            "reason": "The cited plan scans orders on customer_id and that index is not present.",
             "risk": "Building an index adds write load in the demo database.",
             "impact": "The orders lookup should stop dominating p95 latency.",
             "rollback": "Disable the demo index flag.",
@@ -344,6 +354,11 @@ def remediation_for(category: str, service_name: str) -> dict[str, Any] | None:
             "rollback": "Restore the previous jwt_issuer value.",
         },
     }
+    if category == "slow_query":
+        from app.evidence.grounding import index_evidence_present
+
+        if not index_evidence_present(evidence or []):
+            return None
     return table.get(category)
 
 

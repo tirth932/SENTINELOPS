@@ -50,6 +50,7 @@ export function FollowUpThread({
               <div className={message.role === "you" ? "rounded-2xl border border-border bg-elevated px-4 py-3" : "rounded-2xl border border-accent/40 bg-accent/5 px-4 py-3"}>
                 <p className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted">{message.role === "you" ? "You" : "Agent"}</p>
                 {message.role === "agent" ? <ReplyBody text={message.text} /> : <p className="mt-1 whitespace-pre-wrap text-sm leading-6">{message.text}</p>}
+                {message.note ? <p className="mt-2 text-xs text-muted">{message.note}</p> : null}
                 {message.at ? (
                   <time className="mt-2 block font-mono text-[11px] text-muted" dateTime={message.at} title={message.at}>
                     {relativeTime(message.at)}

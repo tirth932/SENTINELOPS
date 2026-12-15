@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachmentStatusLabel, chainLabel, evidenceDeltaText, fileCountText, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "./investigation";
+import { attachmentStatusLabel, chainLabel, evidenceDeltaText, fileCountText, findingStatusLabel, fingerprintText, processingText, runOutcomeLabel, selectionText, supportLabel } from "./investigation";
 
 describe("runOutcomeLabel", () => {
   it("distinguishes a run that has not finished from a historical report", () => {
@@ -30,6 +30,19 @@ describe("supportLabel", () => {
   it("reads the stored label in words", () => {
     expect(supportLabel("")).toBe("");
     expect(supportLabel("strongly_supported")).toBe("strongly supported");
+  });
+});
+
+describe("findingStatusLabel", () => {
+  it("separates confirmed findings from hypotheses and missing evidence", () => {
+    expect(findingStatusLabel("verified", "observed")).toBe("Verified");
+    expect(findingStatusLabel("supported_inference", "inference")).toBe("Supported inference");
+    expect(findingStatusLabel("hypothesis", "hypothesis")).toBe("Hypothesis");
+    expect(findingStatusLabel("insufficient_evidence", "observed")).toBe("Insufficient evidence");
+    expect(findingStatusLabel("rejected", "observed")).toBe("Rejected");
+    expect(findingStatusLabel(undefined, "observed")).toBe("Unverified legacy finding");
+    expect(findingStatusLabel(undefined, "derived")).toBe("Unverified legacy finding");
+    expect(findingStatusLabel()).toBe("");
   });
 });
 

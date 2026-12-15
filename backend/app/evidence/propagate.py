@@ -43,7 +43,7 @@ def build_chain(signals: list[dict]) -> tuple[list[dict], list[dict]]:
 
     edges: list[dict] = []
     upstream = _earliest(signals, {"upstream_timeout"})
-    pressure = _earliest(signals, {"too_many_connections", "pool_timeout"})
+    pressure = _earliest(signals, {"too_many_connections", "pool_timeout", "queuepool_limit"})
     retry = _earliest(signals, {"retry"})
     retry_missing = ["Retry or worker-concurrency telemetry was not in the stored evidence."] if pressure and upstream and retry is None else []
     if upstream is not None and pressure is not None:
@@ -180,7 +180,12 @@ def read_timeline(items: list[dict], signals: list[dict], chain: list[dict]) -> 
     if deploys:
         first = min(deploys, key=_sort_time)
         notes.append(f"Deployment marker at {first['timestamp']} in {first['evidence_id']}. This is a marker, not a cause.")
-    pressure = [signal for signal in signals if signal["kind"] in {"too_many_connections", "pool_timeout", "cpu", "disk_full"} and aware(signal.get("timestamp") or "")]
+    pressure = [
+        signal
+        for signal in signals
+        if signal["kind"] in {"too_many_connections", "pool_timeout", "queuepool_limit", "cpu", "disk_full"}
+        and aware(signal.get("timestamp") or "")
+    ]
     if pressure:
         first = min(pressure, key=_sort_time)
         notes.append(f"Resource pressure is first cited at {first['timestamp']} in {first['evidence_id']}.")

@@ -9,6 +9,13 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from app.evidence.grounding import (
+    asserted_categories,
+    category_conflict,
+    category_satisfied,
+    statement_text,
+)
+
 _STOP = {
     "the",
     "this",
@@ -112,11 +119,16 @@ def citation_id_valid(claim: dict, evidence: dict[str, dict]) -> bool:
 
 
 def _row_supports(claim: dict, content: str) -> bool:
-    text = str(claim.get("text") or "")
-    if shares(text, content):
+    """The statement has to meet the row. An appended citation cannot prove a gated cause."""
+
+    full = str(claim.get("text") or "")
+    statement = statement_text(full)
+    if category_conflict(statement, content):
+        return False
+    if shares(statement, content):
         return True
     span = snippet(content)
-    if span and span in text:
+    if span and span in statement:
         return True
     calculation = claim.get("calculation")
     if claim.get("support") == "calculated" and isinstance(calculation, dict):
@@ -126,8 +138,13 @@ def _row_supports(claim: dict, content: str) -> bool:
             if calculation.get(key) is not None and str(calculation[key]) in content
         ]
         product = str(calculation.get("potential") or "")
-        if inputs and product and product in text:
+        if inputs and product and product in statement:
             return True
+    asserted = asserted_categories(statement)
+    if asserted:
+        return category_satisfied(asserted[0], [content]) and bool(span and span in full)
+    if span and span in full:
+        return True
     return False
 
 
