@@ -345,7 +345,7 @@ async def test_upload_failure_missing_file_and_org_delete(monkeypatch, tmp_path)
                     attachment.status = "uploaded"
                     attachment.claim_token = None
                     attachment.lease_until = None
-                    attachment.error = None
+                    attachment.error = ""
                     await session.commit()
                 await extract_attachment(attachment_id)
                 async with SessionLocal() as session:
