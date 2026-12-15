@@ -24,7 +24,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: pip install -e ".[dev]"
+        run: |
+          pip install -e ".[dev]"
+          pip uninstall -y orjson
       - name: Ruff
         run: ruff check app tests scenarios
       - name: Mypy
@@ -77,7 +79,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install
-        run: pip install -e ".[dev]"
+        run: |
+          pip install -e ".[dev]"
+          pip uninstall -y orjson
       - name: Install PostgreSQL client
         working-directory: .
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
@@ -263,6 +267,7 @@ jobs:
         working-directory: backend
         run: |
           pip install -e ".[dev]"
+          pip uninstall -y orjson
           python -m scenarios --api http://localhost:8000 pool-exhaustion
           python -m scenarios --api http://localhost:8000 redis-outage
       - name: Redis restart

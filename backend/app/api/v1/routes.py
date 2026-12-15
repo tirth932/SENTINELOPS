@@ -1180,8 +1180,11 @@ async def complete_upload(
     from app.storage import get_storage
 
     stored = get_storage().stat(intent.object_key)
-    if int(stored["content_length"]) != intent.size_bytes:
-        raise ConflictError("The stored object size does not match the upload that was requested.")
+    stored_size = int(stored["content_length"])
+    if stored_size != intent.size_bytes:
+        raise ConflictError(
+            f"The stored file is {stored_size} bytes, but this upload was {intent.size_bytes} bytes. Upload the file again."
+        )
     observed_type = str(stored["content_type"] or "").split(";", 1)[0].strip().lower()
     if observed_type and observed_type != intent.media_type:
         raise ConflictError("The stored object type does not match the upload that was requested.")

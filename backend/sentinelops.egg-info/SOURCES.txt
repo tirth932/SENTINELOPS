@@ -83,6 +83,8 @@ tests/test_checkpoints.py
 tests/test_citation_support.py
 tests/test_clock_skew.py
 tests/test_continuation.py
+tests/test_continuation_pool.py
+tests/test_engine_loop.py
 tests/test_evaluation.py
 tests/test_evidence_parsers.py
 tests/test_execution.py
@@ -106,6 +108,7 @@ tests/test_runtime_flow.py
 tests/test_scale.py
 tests/test_scenario_lab.py
 tests/test_secret_scan.py
+tests/test_sse_pool.py
 tests/test_tenants.py
 tests/test_transforms.py
 tests/test_units.py

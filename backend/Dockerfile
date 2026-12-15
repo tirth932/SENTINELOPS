@@ -19,6 +19,7 @@ COPY alembic.ini ./
 COPY alembic ./alembic
 RUN python -m pip install --upgrade "pip>=26.2" \
     && pip install --no-cache-dir . \
+    && pip uninstall -y orjson \
     && mkdir -p /data/uploads \
     && chown -R sentinel:sentinel /app /data/uploads
 
@@ -37,6 +38,7 @@ ENTRYPOINT []
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
 COPY tests ./tests
 COPY scenarios ./scenarios
-RUN pip install --no-cache-dir ".[dev]"
+RUN pip install --no-cache-dir ".[dev]" \
+    && pip uninstall -y orjson
 
 FROM runtime

@@ -38,12 +38,14 @@ export default function IncidentPage() {
   const [stream, setStream] = useState<"connecting" | "live" | "reconnecting" | "paused" | "finished">("connecting");
   const primed = useRef(false);
   const continuation = useRef(createContinuationGate());
+  const fileInput = useRef<HTMLInputElement>(null);
   const [continuationAttempt, setContinuationAttempt] = useState(0);
   const [keepFollowUp, setKeepFollowUp] = useState(false);
   const query = useQuery({
     queryKey: ["incident", params.id],
     queryFn: () => api<IncidentDetail>(`/incidents/${params.id}`),
     refetchInterval: (current) => {
+      if (continuation.current.inflight) return false;
       const status = current.state.data?.run?.status;
       const attachments = current.state.data?.attachments ?? [];
       const extracting = attachments.some((item) => item.status === "uploaded" || item.status === "processing");
@@ -187,7 +189,8 @@ export default function IncidentPage() {
     };
   }, [query.data?.approval?.status]);
 
-  if (query.isLoading) {
+  if (!query.data) {
+    if (query.isError) return <ErrorState message="Incident failed to load" onRetry={() => void query.refetch()} />;
     return (
       <div className="space-y-3">
         <Skeleton className="h-20" />
@@ -195,7 +198,6 @@ export default function IncidentPage() {
       </div>
     );
   }
-  if (query.isError || !query.data) return <ErrorState message="Incident failed to load" onRetry={() => void query.refetch()} />;
   const data = query.data;
   const pending = data.approval?.status === "pending";
   const plan = (data.approval?.payload ?? {}) as Record<string, unknown>;
@@ -220,6 +222,12 @@ export default function IncidentPage() {
 
   return (
     <div className="space-y-4">
+      {query.isError ? (
+        <ErrorState
+          message={query.error instanceof Error ? query.error.message : "This incident could not be refreshed."}
+          onRetry={() => void query.refetch()}
+        />
+      ) : null}
       <div className="z-20 -mx-3 space-y-3 border-b border-border bg-bg/80 px-3 py-3 backdrop-blur-xl md:sticky md:top-14 md:-mx-6 md:px-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
@@ -481,11 +489,23 @@ export default function IncidentPage() {
         <TabContent value="evidence" className="space-y-3 pt-4">
           <p className="text-sm text-muted">{tabIntros.evidence}</p>
           <Card>
-            <Label htmlFor="more-evidence">Add a file</Label>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <Label htmlFor="more-evidence">Add a file</Label>
+                <p className="mt-1 text-xs leading-5 text-muted">
+                  Logs, text, CSV, JSON, YAML, PDF, Word, or a JPEG, PNG, or WEBP image. 10 MB maximum. The file is added as soon as you choose it.
+                </p>
+              </div>
+              <Button type="button" variant="quiet" className="w-full shrink-0 sm:w-auto" disabled={attach.isPending} onClick={() => fileInput.current?.click()}>
+                {attach.isPending ? "Uploading…" : "Choose a file"}
+              </Button>
+            </div>
             <input
+              ref={fileInput}
               id="more-evidence"
               type="file"
-              className="mt-2 block text-sm"
+              accept=".txt,.md,.log,.csv,.json,.yaml,.yml,.jpg,.jpeg,.png,.webp,.pdf,.docx,text/plain,text/markdown,text/csv,application/json,application/yaml,application/pdf,image/jpeg,image/png,image/webp"
+              className="sr-only"
               disabled={attach.isPending}
               onChange={(event) => {
                 const file = event.target.files?.[0];

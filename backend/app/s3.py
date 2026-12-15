@@ -190,11 +190,17 @@ class S3Client:
         return int(self.stat(key)["content_length"])
 
     def stat(self, key: str) -> dict[str, str | int]:
-        """Metadata only. A checksum is present only when the object store returned one."""
+        """Metadata only. A checksum is present only when the object store returned one.
 
-        response = self._request("HEAD", key)
+        Ask for an uncompressed response. Cloudflare otherwise gzips HEAD, drops
+        Content-Length, and a missing length is not the object's size.
+        """
+
+        response = self._request("HEAD", key, extra={"accept-encoding": "identity"})
+        raw_length = response.headers.get("content-length")
+        length = int(raw_length) if raw_length not in (None, "") else len(self.get(key))
         return {
-            "content_length": int(response.headers.get("content-length") or 0),
+            "content_length": length,
             "content_type": response.headers.get("content-type") or "",
             "etag": (response.headers.get("etag") or "").strip('"'),
             "checksum_sha256": response.headers.get("x-amz-checksum-sha256") or "",

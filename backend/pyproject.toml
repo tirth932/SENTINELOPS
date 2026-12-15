@@ -29,7 +29,7 @@ dependencies = [
   "opentelemetry-instrumentation-sqlalchemy>=0.50b0",
   "langfuse>=3.0",
   "mcp>=2.3",
-  "orjson>=3.11",
+  "meteorjson[orjson]>=3.13,<4",
   "email-validator>=2.2",
   "pillow>=11.0",
   "pypdf>=5.1",
@@ -71,6 +71,9 @@ ignore_missing_imports = true
 check_untyped_defs = true
 warn_unused_ignores = false
 exclude = ["alembic/"]
+
+[tool.uv]
+exclude-dependencies = ["orjson"]
 
 [tool.vercel]
 entrypoint = "app.main:app"

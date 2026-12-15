@@ -268,6 +268,25 @@ def _scripted_client(statuses: list[int]) -> S3Client:
     return client
 
 
+def test_stat_reads_the_object_size_without_accepting_compression(s3_server: str):
+    client = S3Client(s3_server, "sentinelops-test", "local-access", "local-secret")
+    client.put("orgs/notes.log", b"abc")
+    seen: dict[str, str] = {}
+    original = client._http.request
+
+    def request(method: str, url: str, **kwargs: object):
+        if method == "HEAD":
+            headers = kwargs.get("headers")
+            if isinstance(headers, dict):
+                seen["accept"] = headers.get("accept-encoding", "")
+        return original(method, url, **kwargs)
+
+    client._http.request = request  # type: ignore[method-assign]
+    assert client.stat("orgs/notes.log")["content_length"] == 3
+    assert seen["accept"] == "identity"
+    client.close()
+
+
 def test_ensure_bucket_uses_an_existing_bucket_without_creating_it():
     client = _scripted_client([200])
     client.ensure_bucket()
