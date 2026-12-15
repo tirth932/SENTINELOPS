@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { apiBase, apiUrl, CONTINUATION_PROXY_TIMEOUT_MS, EVENT_PROXY_TIMEOUT_MS } from "./internal-api";
+import { CONTINUATION_PROXY_TIMEOUT_MS, EVENT_PROXY_TIMEOUT_MS, QUESTION_PROXY_TIMEOUT_MS, apiBase, apiUrl } from "./internal-api";
 import { API_PROXY_TIMEOUT_MS } from "./proxy-error";
 
 describe("internal API target", () => {
@@ -40,5 +40,7 @@ describe("internal API target", () => {
     expect(EVENT_PROXY_TIMEOUT_MS).toBeLessThan(60_000);
     expect(CONTINUATION_PROXY_TIMEOUT_MS).toBe(240_000);
     expect(CONTINUATION_PROXY_TIMEOUT_MS).toBeLessThanOrEqual(300_000);
+    expect(QUESTION_PROXY_TIMEOUT_MS).toBeGreaterThan(API_PROXY_TIMEOUT_MS);
+    expect(QUESTION_PROXY_TIMEOUT_MS).toBeLessThanOrEqual(60_000);
   });
 });

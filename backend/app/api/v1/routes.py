@@ -1316,53 +1316,59 @@ async def ask_question(
     hypotheses = (
         await session.scalars(select(RootCauseHypothesis).where(RootCauseHypothesis.incident_id == incident.id))
     ).all()
-    reply = await answer_question(
-        body.question.strip(),
+    evidence_rows = [
         {
-            "context": {
-                "title": incident.title,
-                "description": incident.description,
-                "environment": incident.environment,
-                "endpoint": incident.endpoint,
-                "expected_behavior": incident.expected_behavior,
-                "actual_behavior": incident.actual_behavior,
-                "impact": incident.impact,
-                "notes": incident.notes,
-            },
-            "evidence": [
-                {
-                    "id": row.evidence_key,
-                    "source_type": row.source_type,
-                    "content": row.content,
-                    "timestamp": row.observed_at.isoformat() if row.observed_at else "",
-                    "attributes": row.attributes or {},
-                    "service": row.service_key,
-                }
-                for row in evidence
-            ],
-            "hypotheses": [
-                {"status": row.status, "description": row.description, "explanation": row.explanation}
-                for row in hypotheses
-            ],
-            "report": report,
+            "id": row.evidence_key,
+            "source_type": row.source_type,
+            "content": row.content,
+            "timestamp": row.observed_at.isoformat() if row.observed_at else "",
+            "attributes": row.attributes or {},
+            "service": row.service_key,
+        }
+        for row in evidence
+    ]
+    hypothesis_rows = [
+        {"status": row.status, "description": row.description, "explanation": row.explanation}
+        for row in hypotheses
+    ]
+    org_id = principal.org_id
+    incident_id = incident.id
+    run_id = run.id
+    question = body.question.strip()
+    record = {
+        "context": {
+            "title": incident.title,
+            "description": incident.description,
+            "environment": incident.environment,
+            "endpoint": incident.endpoint,
+            "expected_behavior": incident.expected_behavior,
+            "actual_behavior": incident.actual_behavior,
+            "impact": incident.impact,
+            "notes": incident.notes,
         },
-    )
+        "evidence": evidence_rows,
+        "hypotheses": hypothesis_rows,
+        "report": report,
+    }
+    # The reply can call the model. Return this connection before that wait.
+    await session.rollback()
+    reply = await answer_question(question, record)
     redis = getattr(request.app.state, "redis", None)
     await append_event(
         session,
-        org_id=principal.org_id,
-        incident_id=incident.id,
-        run_id=run.id,
+        org_id=org_id,
+        incident_id=incident_id,
+        run_id=run_id,
         kind="question",
         message="Follow-up question.",
-        payload={"text": body.question.strip()},
+        payload={"text": question},
         redis=redis,
     )
     await append_event(
         session,
-        org_id=principal.org_id,
-        incident_id=incident.id,
-        run_id=run.id,
+        org_id=org_id,
+        incident_id=incident_id,
+        run_id=run_id,
         kind="answer",
         message="Follow-up answer.",
         payload={"text": reply},

@@ -337,11 +337,22 @@ async def test_upload_failure_missing_file_and_org_delete(monkeypatch, tmp_path)
 
                 storage = LocalStorage(str(tmp_path))
                 storage.put(key, b"2026-04-02T10:00:00Z ERROR disk full on /var\n")
+                from datetime import UTC, datetime, timedelta
+
+                async with SessionLocal() as session:
+                    attachment = await session.get(Attachment, uuid.UUID(attachment_id))
+                    assert attachment is not None
+                    attachment.status = "uploaded"
+                    attachment.claim_token = None
+                    attachment.lease_until = None
+                    attachment.error = None
+                    await session.commit()
                 await extract_attachment(attachment_id)
                 async with SessionLocal() as session:
                     attachment = await session.get(Attachment, uuid.UUID(attachment_id))
                     assert attachment is not None
                     attachment.status = "processing"
+                    attachment.lease_until = datetime.now(UTC) - timedelta(seconds=5)
                     await session.commit()
                     owned = attachment.id
                 await extract_attachment(attachment_id)
