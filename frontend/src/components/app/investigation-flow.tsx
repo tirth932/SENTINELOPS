@@ -18,7 +18,7 @@ export function InvestigationFlow({
 }) {
   return (
     <div className="space-y-4">
-      <ol className={cn("grid gap-2", compact ? "grid-cols-2 sm:grid-cols-5" : "md:grid-cols-5 xl:grid-cols-10")}>
+      <ol className={cn("grid w-full gap-2", compact ? "grid-cols-2 sm:grid-cols-5 lg:grid-cols-10" : "grid-cols-2 md:grid-cols-10")}>
         {flow.stages.map((stage, index) => (
           <li key={stage.id} className="min-w-0">
             <div className={cn("flex items-center gap-2 rounded-xl border px-2 py-2", stageClass(stage.state))}>
