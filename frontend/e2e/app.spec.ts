@@ -179,10 +179,11 @@ test("a log upload reaches a finished investigation", async ({ page }) => {
   await page.getByRole("tab", { name: "evidence" }).click();
   await expect(page.getByText(/Received|Extracting|Ready/).first()).toBeVisible();
   await page.getByRole("button", { name: "Investigate" }).click();
-  await expect(page.getByRole("button", { name: /investigate/i })).toBeEnabled({ timeout: 90_000 });
+  const rerun = page.getByRole("button", { name: "Re-run investigation" });
+  await expect(rerun).toBeEnabled({ timeout: 90_000 });
   await expect(page.getByText(/upstream|timeout|supported|plausible/i).first()).toBeVisible();
   await page.reload();
-  await expect(page.getByRole("button", { name: /investigate/i })).toBeEnabled({ timeout: 30_000 });
+  await expect(rerun).toBeEnabled({ timeout: 30_000 });
   await page.getByRole("tab", { name: /Follow-up/ }).click();
   const pending = page.getByLabel("Your answer");
   if (await pending.isVisible()) {
