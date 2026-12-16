@@ -1899,6 +1899,21 @@ def _recommendations(leading: dict, calculations: dict) -> list[dict]:
             "More workers on a stuck handler can increase the failure rate.",
             "Queue depth stops growing and lag falls.",
         ),
+        "timestamp_conflict": (
+            "Compare the collector clocks for the two sources that share the cited identifier. Do not rewrite either timestamp.",
+            "Changing application timeouts does not fix a clock offset.",
+            "One source's clock is offset by about the cited gap, or the identifier was reused by two different events.",
+        ),
+        "replication_lag": (
+            "Compare the primary and the cited replica's replay position at the same moment before changing the application.",
+            "Promoting a lagging replica can lose the rows it has not replayed.",
+            "Reads stop returning stale rows when the cited lag falls.",
+        ),
+        "data_exfiltration": (
+            "Compare the cited destination and byte volume with this service's normal egress before blocking it.",
+            "Blocking a destination that is a known backup will break that backup.",
+            "The owner recognizes the destination, or the transfer stops after it is blocked.",
+        ),
     }
     if category == "missing_index":
         target = (leading.get("details") or {}).get("index_target") or "the cited table and columns"
@@ -1907,12 +1922,15 @@ def _recommendations(leading: dict, calculations: dict) -> list[dict]:
             "A new index can slow writes. Review it on a replica or a quiet window.",
             "EXPLAIN for the cited statement stops scanning those filter columns.",
         )
+    details = leading.get("details") or {}
+    tests = [item for item in details.get("tests") or [] if item]
+    confirm = [item for item in details.get("confirm_if") or [] if item]
     action, risk, check = specific.get(
         category,
         (
-            "Collect the missing evidence named on the leading hypothesis before changing production.",
-            "A change without that evidence can hide the wrong fault.",
-            "The new evidence confirms or rejects the leading hypothesis.",
+            tests[0] if tests else "Collect the missing evidence named on the leading hypothesis before changing production.",
+            "A change without the cited check can hide the wrong fault.",
+            confirm[0] if confirm else "The new evidence confirms or rejects the leading hypothesis.",
         ),
     )
     return [

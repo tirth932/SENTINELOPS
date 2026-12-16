@@ -243,6 +243,7 @@ export default function IncidentPage() {
   const liveMode = !data.run ? "idle" : pending ? "paused" : running ? stream : "finished";
   const cause = data.report.root_cause;
   const step = nextStep(data);
+  const solution = suggestedSolution(data);
   const causeIdentified = Boolean(cause?.statement) && cause?.status !== "insufficient" && cause?.status !== "plausible" && cause?.statement !== insufficientSentence && data.report.model_mode !== "unconfigured";
   const followCount = data.events.filter((item) => item.kind === "question" || item.kind === "answer" || item.kind === "follow_up").length;
   const finding = explainFinding({
@@ -292,9 +293,13 @@ export default function IncidentPage() {
             <SummaryLine icon={CircleAlert} label="What happened" text={data.incident.title} />
             <SummaryLine icon={ScanSearch} label="What we found" text={hasFinding ? `${finding.headline} ${finding.detail}`.trim() : summaryLine(data, flow.now)} />
             <SummaryLine icon={ArrowRight} label="What to do next" text={step.text} />
+            {solution ? <SummaryLine icon={Wrench} label="Solution" text={solution} /> : null}
           </div>
           {step.kind === "approve" ? (
             <Button className="mt-3" onClick={() => setTab("remediation")}>Review and approve the fix</Button>
+          ) : null}
+          {solution && step.kind !== "approve" ? (
+            <Button className="mt-3" variant="quiet" onClick={() => setTab("remediation")}>Open the full solution</Button>
           ) : null}
           <p className="mt-3 text-xs text-muted">
             <span className="font-mono">{data.incident.public_id}</span>
@@ -778,6 +783,12 @@ const incidentTabs = [
   { id: "report", label: "Report", icon: FileText },
   { id: "follow-up", label: "Follow-up", icon: MessageSquare },
 ] as const;
+
+function suggestedSolution(data: IncidentDetail): string {
+  const items = data.report.recommendations ?? data.report.remediation?.recommendations ?? [];
+  const immediate = items.find((item) => item.priority === "immediate") ?? items[0];
+  return immediate?.description?.trim() || "";
+}
 
 function nextStep(data: IncidentDetail): { text: string; kind: "approve" | "live" | "evidence" | "follow" | "start" } {
   const status = data.run?.status || data.incident.status;
