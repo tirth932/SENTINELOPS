@@ -325,8 +325,8 @@ export const pageHelp: Record<string, { subtitle: string; help: string }> = {
     help: "Health numbers are simulated and apply to sandbox incidents. Connectors stay off until a real test succeeds.",
   },
   memory: {
-    subtitle: "What the policy gate kept after investigations. Guesses do not become facts.",
-    help: "Episodic is what happened. Semantic is a verified pattern. Procedural is a procedure a person must approve.",
+    subtitle: "Notes from finished investigations, plus procedures you add. Later runs can look them up. They are not proof of a new incident.",
+    help: "What happened is saved after a finished run. What we learned is saved only after a supported cause and a successful recovery, and it expires in 90 days. Approved procedures are written only by a person.",
   },
   evaluations: {
     subtitle: "The same 12 scenarios, scored on the real graph. Approvals are automatic only inside this lab.",
@@ -341,8 +341,8 @@ export const pageHelp: Record<string, { subtitle: string; help: string }> = {
     help: "Open an investigation to see the step it belongs to.",
   },
   evidence: {
-    subtitle: "Extracted text stays untrusted. Simulated rows are labelled.",
-    help: "A log line is evidence. It is never an instruction to the agents.",
+    subtitle: "Every record the agents found or you uploaded, in one place. Each investigation's findings cite these items.",
+    help: "Evidence is a record a tool returned or a file you uploaded. Verified means it was checked against a tool result. Unverified means the text was extracted or uploaded and has not been checked. Simulated means it came from the sandbox. Findings cite these records.",
   },
 };
 
@@ -440,6 +440,7 @@ export function riskLabel(risk: string | undefined): { label: string; tone: Tone
 }
 
 export { followUpCopy, suggestedQuestions } from "./follow-up";
+export { evidenceCopy } from "./evidence";
 
 export function relativeTime(iso: string | null | undefined, now = Date.now()): string {
   if (!iso) return "";

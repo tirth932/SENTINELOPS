@@ -152,19 +152,24 @@ function parseFields(rest: string): Record<string, string> {
   return fields;
 }
 
-function parseLog(line: string, evidenceId?: string): LogLine | null {
+export function parseLogLine(line: string, evidenceId?: string): LogLine | null {
   const stripped = line.replace(/^\s*\S+\s+\([^)]*\):\s*/, "");
-  const match = LOG_LINE.exec(stripped.trim()) || LOG_LINE.exec(line.trim());
+  const fromStripped = LOG_LINE.exec(stripped.trim());
+  const match = fromStripped || LOG_LINE.exec(line.trim());
   if (!match) return null;
   return {
     time: match[1],
     level: match[2].toUpperCase() === "WARN" ? "WARNING" : match[2].toUpperCase(),
     event: match[3],
     fields: parseFields(match[4] || ""),
-    raw: stripped.trim(),
+    raw: (fromStripped ? stripped : line).trim(),
     count: 1,
     evidenceId,
   };
+}
+
+function parseLog(line: string, evidenceId?: string): LogLine | null {
+  return parseLogLine(line, evidenceId);
 }
 
 function extractSql(text: string): string[] {

@@ -44,6 +44,26 @@ export default function MemoryPage() {
           Ingest document
         </Button>
       </div>
+      <Card>
+        <h2 className="text-sm font-medium">Why this page is here</h2>
+        <p className="mt-2 max-w-3xl text-sm leading-6 text-muted">
+          An investigation only sees the files on that incident. This page keeps what is safe to remember afterward, so the next investigation can find a related outage or an approved procedure without treating an old note as the cause.
+        </p>
+        <ul className="mt-3 grid gap-3 text-sm leading-6 md:grid-cols-3">
+          <li>
+            <p className="font-medium">What happened</p>
+            <p className="text-muted">Saved after a finished run. A failed or unfinished run stays a candidate, so it is not treated as a fact.</p>
+          </li>
+          <li>
+            <p className="font-medium">What we learned</p>
+            <p className="text-muted">Saved only after a supported cause and a successful recovery. It expires in 90 days.</p>
+          </li>
+          <li>
+            <p className="font-medium">Approved procedures</p>
+            <p className="text-muted">Runbooks a person adds with Ingest document. The system never writes one by itself.</p>
+          </li>
+        </ul>
+      </Card>
       <div>
         <Label htmlFor="mq">Search</Label>
         <Input id="mq" value={q} onChange={(event) => setQ(event.target.value)} placeholder="Keyword" />
