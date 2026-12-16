@@ -792,6 +792,8 @@ async def verifier(state: dict, config: dict) -> dict:
         "multiple": "escalated",
         "plausible": "needs_evidence",
     }[decision]
+    if state.get("mode") == "real" and decision == "plausible":
+        status = _real_finish_status(state)
     summary = f"Verification decision: {decision}."
     if result.get("category"):
         summary += f" Category: {result['category']}."
@@ -804,6 +806,22 @@ async def verifier(state: dict, config: dict) -> dict:
         "events": [_event("verifier", "verified", summary, decision=decision)],
         "tasks": [_task("verifier", "completed", summary)],
     }
+
+
+def _real_finish_status(state: dict) -> str:
+    """Files that were read finish the run. Needs evidence means nothing usable was attached."""
+
+    decision = (state.get("verification") or {}).get("decision")
+    if decision in {"supported", "multiple"}:
+        return "root_cause_identified"
+    files = [
+        item
+        for item in (state.get("evidence") or [])
+        if isinstance(item, dict) and item.get("id") and item.get("source_type") not in {"report", "history"}
+    ]
+    if files:
+        return "completed"
+    return "needs_evidence"
 
 
 async def remediation_planner(state: dict, config: dict) -> dict:
@@ -827,7 +845,7 @@ async def remediation_planner(state: dict, config: dict) -> dict:
             plan = {"executable": False, "summary": summary, "simulated": False}
         return {
             "remediation_plan": plan,
-            "status": "needs_evidence" if (state.get("verification") or {}).get("decision") not in {"supported", "multiple"} else "root_cause_identified",
+            "status": _real_finish_status(state),
             "steps": 1,
             "events": [_event("remediation_planner", "no_action", summary[:400])],
             "tasks": [_task("remediation_planner", "completed", summary[:240])],

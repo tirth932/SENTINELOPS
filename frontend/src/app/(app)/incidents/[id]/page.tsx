@@ -70,8 +70,8 @@ export default function IncidentPage() {
     let cancelled = false;
     const retryTimer = { id: undefined as ReturnType<typeof setTimeout> | undefined };
     void api(`/incidents/${params.id}/continuation`, { method: "POST" })
-      .then(() => {
-        if (!cancelled) void query.refetch();
+      .then(async () => {
+        if (!cancelled) await query.refetch();
       })
       .catch((error: unknown) => {
         const status = error instanceof ApiError ? error.status : 0;
@@ -93,7 +93,7 @@ export default function IncidentPage() {
       cancelled = true;
       if (retryTimer.id !== undefined) clearTimeout(retryTimer.id);
     };
-  }, [params.id, query.data, query, continuationAttempt]);
+  }, [params.id, query.data, query.refetch, continuationAttempt]);
 
   useEffect(() => {
     if (!params.id) return;
@@ -243,7 +243,7 @@ export default function IncidentPage() {
   const liveMode = !data.run ? "idle" : pending ? "paused" : running ? stream : "finished";
   const cause = data.report.root_cause;
   const step = nextStep(data);
-  const causeIdentified = Boolean(cause?.statement) && cause?.status !== "insufficient" && cause?.statement !== insufficientSentence && data.report.model_mode !== "unconfigured";
+  const causeIdentified = Boolean(cause?.statement) && cause?.status !== "insufficient" && cause?.status !== "plausible" && cause?.statement !== insufficientSentence && data.report.model_mode !== "unconfigured";
   const followCount = data.events.filter((item) => item.kind === "question" || item.kind === "answer" || item.kind === "follow_up").length;
   const finding = explainFinding({
     category: cause?.category,
@@ -865,11 +865,14 @@ function ApprovalBody({ plan }: { plan: Record<string, unknown> }) {
 function filteredEvidence(data: IncidentDetail, query: string, source: string) {
   const needle = query.trim().toLowerCase();
   const kind = source.trim().toLowerCase();
+  const seen = new Set<string>();
   return data.evidence.filter((item) => {
     const blob = [item.content, item.service, item.attributes?.host, item.attributes?.trace_id, item.attributes?.filename, item.source_ref].join(" ").toLowerCase();
     if (needle && !blob.includes(needle)) return false;
-    if (!kind) return true;
-    return [item.source_type, item.attributes?.severity, item.attributes?.parse_status, item.attributes?.service].join(" ").toLowerCase().includes(kind);
+    if (kind && ![item.source_type, item.attributes?.severity, item.attributes?.parse_status, item.attributes?.service].join(" ").toLowerCase().includes(kind)) return false;
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
   });
 }
 

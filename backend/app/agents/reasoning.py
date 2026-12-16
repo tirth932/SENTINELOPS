@@ -431,6 +431,7 @@ def verify_real(
         }
     if files:
         first = files[0]
+        supporting = [item["id"] for item in files if item.get("id")]
         return {
             "decision": "plausible",
             "underlying": "plausible",
@@ -439,9 +440,9 @@ def verify_real(
             "hypothesis": {
                 "category": "unverified",
                 "description": first.get("content") or "Evidence is present but not independently confirmed.",
-                "supporting": [first["id"]],
+                "supporting": supporting,
                 "contradicting": [],
-                "missing": ["A second source that confirms or contradicts this observation."],
+                "missing": [] if len(supporting) > 1 else ["A second source that confirms or contradicts this observation."],
                 "explanation": "This is an observation from the submitted evidence, not a verified root cause.",
             },
             "rounds_completed": rounds_completed + 1,
