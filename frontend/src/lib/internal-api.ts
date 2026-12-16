@@ -1,6 +1,6 @@
 import { unavailableProxyResponse } from "@/lib/proxy-error";
 
-export const EVENT_PROXY_TIMEOUT_MS = 25_000;
+export const EVENT_PROXY_TIMEOUT_MS = 58_000;
 export const CONTINUATION_PROXY_TIMEOUT_MS = 240_000;
 export const QUESTION_PROXY_TIMEOUT_MS = 55_000;
 

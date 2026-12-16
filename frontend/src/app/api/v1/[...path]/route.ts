@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { API_PROXY_TIMEOUT_MS, proxyFailureCategory, unavailableProxyResponse } from "@/lib/proxy-error";
 import { apiUrl } from "@/lib/internal-api";
 
+export const maxDuration = 60;
+
 function fail(requestId: string, correlationId: string) {
   const unavailable = unavailableProxyResponse();
   return NextResponse.json(unavailable.body, {

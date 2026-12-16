@@ -34,8 +34,8 @@ describe("internal API target", () => {
     expect(() => apiUrl("http://localhost:3000/api/v1/health", "/api/v1/../secret")).toThrow("proxy_path");
   });
 
-  it("keeps ordinary calls short and continuation inside the Hobby function limit", () => {
-    expect(API_PROXY_TIMEOUT_MS).toBe(8_000);
+  it("waits long enough for a cold API and keeps continuation inside the function limit", () => {
+    expect(API_PROXY_TIMEOUT_MS).toBe(50_000);
     expect(EVENT_PROXY_TIMEOUT_MS).toBeGreaterThan(API_PROXY_TIMEOUT_MS);
     expect(EVENT_PROXY_TIMEOUT_MS).toBeLessThan(60_000);
     expect(CONTINUATION_PROXY_TIMEOUT_MS).toBe(240_000);

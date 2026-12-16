@@ -23,10 +23,23 @@ async function fail(response: Response, fallback: string): Promise<never> {
   throw new ApiError(response.status, payload?.error?.message ?? fallback, retrySeconds(response));
 }
 
-async function send(path: string, init: RequestInit): Promise<Response> {
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function send(path: string, init: RequestInit, attempt = 0): Promise<Response> {
   try {
-    return await fetch(`/api/v1${path}`, { ...init, credentials: "include" });
+    const response = await fetch(`/api/v1${path}`, { ...init, credentials: "include" });
+    if (attempt < 1 && response.status === 503) {
+      await wait(1_500);
+      return send(path, init, attempt + 1);
+    }
+    return response;
   } catch {
+    if (attempt < 1) {
+      await wait(1_500);
+      return send(path, init, attempt + 1);
+    }
     throw new ApiError(0, "The network request failed. Check your connection and try again.");
   }
 }

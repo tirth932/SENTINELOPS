@@ -1,4 +1,4 @@
-export const API_PROXY_TIMEOUT_MS = 8_000;
+export const API_PROXY_TIMEOUT_MS = 50_000;
 
 export function canAutomaticallyRetry(method: string, status: number): boolean {
   const verb = method.toUpperCase();

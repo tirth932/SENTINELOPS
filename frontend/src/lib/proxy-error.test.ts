@@ -7,7 +7,8 @@ describe("unavailableProxyResponse", () => {
     expect(response.status).toBe(503);
     expect(response.retryAfter).toBe("15");
     expect(response.body.error.code).toBe("api_unavailable");
-    expect(API_PROXY_TIMEOUT_MS).toBeLessThan(10_000);
+    expect(API_PROXY_TIMEOUT_MS).toBeGreaterThan(10_000);
+    expect(API_PROXY_TIMEOUT_MS).toBeLessThan(60_000);
     expect(JSON.stringify(response)).not.toContain("NEXT_PUBLIC_");
   });
 });

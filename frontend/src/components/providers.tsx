@@ -3,20 +3,21 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "framer-motion";
 import { ThemeProvider, useTheme } from "next-themes";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Toaster } from "sonner";
 
 import { ApiError } from "@/lib/api";
-import { canAutomaticallyRetry } from "@/lib/proxy-error";
 
 export function Providers({ children }: { children: React.ReactNode }) {
+  useEffect(() => {
+    void fetch("/api/v1/health", { credentials: "include", cache: "no-store" }).catch(() => undefined);
+  }, []);
   const [client] = useState(
     () =>
       new QueryClient({
         defaultOptions: {
           queries: {
-            retry: (failureCount, error) =>
-              failureCount < 1 && (!(error instanceof ApiError) || canAutomaticallyRetry("GET", error.status)),
+            retry: (failureCount, error) => failureCount < 1 && !(error instanceof ApiError),
             refetchOnWindowFocus: false,
             staleTime: 5_000,
           },
